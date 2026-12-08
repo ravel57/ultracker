@@ -1,0 +1,493 @@
+import { ref } from 'vue';
+
+export type Locale = 'ru' | 'en';
+
+const STORAGE_KEY = 'ultracker_locale_v1';
+
+function detectInitialLocale(): Locale {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === 'ru' || saved === 'en') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'ru';
+}
+
+export const locale = ref<Locale>(detectInitialLocale());
+
+export function setLocale(next: Locale) {
+  locale.value = next;
+  try {
+    localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = next;
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = locale.value;
+}
+
+const messages: Record<Locale, Record<string, string>> = {
+  ru: {
+    // Navigation & Shell
+    'nav.workspace': 'Пространство',
+    'nav.search': 'Поиск',
+    'nav.projects': 'Проекты',
+    'nav.boards': 'Доски',
+    'nav.canvas': 'Холст',
+    'nav.settings': 'Настройки',
+    'nav.newWorkspace': 'Создать пространство',
+    'nav.newProject': 'Новый проект',
+    'nav.projectSettings': 'Конфигурация проекта',
+    'nav.privateProject': 'Закрытый проект',
+    'nav.logout': 'Выйти',
+    'nav.notifications': 'Уведомления',
+    'nav.markAllRead': 'Прочитать все',
+    'nav.noNotifications': 'Уведомлений нет',
+    'nav.restricted': 'Ограничено',
+    'nav.menu': 'Меню навигации',
+
+    // Roles
+    'role.workspace_owner': 'Владелец',
+    'role.workspace_admin': 'Администратор',
+    'role.project_admin': 'Админ проекта',
+    'role.member': 'Участник',
+    'role.viewer': 'Наблюдатель',
+    'role.none': 'Нет доступа',
+    'role.inherit': 'По умолчанию (из пространства)',
+
+    // Common actions & fields
+    'common.create': 'Создать',
+    'common.save': 'Сохранить',
+    'common.cancel': 'Отмена',
+    'common.delete': 'Удалить',
+    'common.edit': 'Изменить',
+    'common.close': 'Закрыть',
+    'common.copy': 'Копировать',
+    'common.copied': 'Скопировано',
+    'common.apply': 'Применить',
+    'common.reset': 'Сбросить',
+    'common.name': 'Название',
+    'common.key': 'Ключ',
+    'common.slug': 'Slug (URL)',
+    'common.description': 'Описание',
+    'common.template': 'Шаблон',
+    'common.status': 'Статус',
+    'common.type': 'Тип',
+    'common.priority': 'Приоритет',
+    'common.assignee': 'Исполнитель',
+    'common.requester': 'Инициатор',
+    'common.dueDate': 'Срок',
+    'common.tags': 'Теги',
+    'common.parent': 'Родитель',
+    'common.actions': 'Действия',
+    'common.role': 'Роль',
+    'common.email': 'Email',
+    'common.login': 'Логин',
+    'common.password': 'Пароль',
+    'common.none': 'Нет',
+    'common.unassigned': 'Не назначен',
+    'common.all': 'Все',
+    'common.loading': 'Загрузка…',
+    'common.notFound': 'Не найдено',
+    'common.confirm': 'Подтвердить',
+    'common.revoke': 'Отозвать',
+    'common.searchPlaceholder': 'Поиск…',
+    'common.noMatches': 'Нет совпадений',
+
+    // Auth / Login / Setup
+    'auth.titleSetup': 'Первичная настройка',
+    'auth.titleLogin': 'Вход в рабочее пространство',
+    'auth.subtitleSetup': 'Создайте первого администратора и рабочее пространство.',
+    'auth.subtitleLogin': 'Введите логин (или email) и пароль учётной записи.',
+    'auth.loggedOut': 'Вы вышли из системы.',
+    'auth.fullName': 'Имя и фамилия',
+    'auth.workspaceName': 'Название пространства',
+    'auth.loginOrEmail': 'Логин или email',
+    'auth.submitSetup': 'Создать администратора и войти',
+    'auth.submitLogin': 'Войти',
+    'auth.submitting': 'Выполняется…',
+
+    // Modals (Workspace / Project / Issue)
+    'modal.newWorkspace': 'Новое пространство',
+    'modal.workspacePlaceholder': 'Название пространства',
+    'modal.newProject': 'Новый проект',
+    'modal.projectNamePlaceholder': 'Название проекта',
+    'modal.projectKeyLabel': 'Ключ (2-6 букв)',
+    'modal.projectSlugHint': 'Генерируется автоматически из названия (можно изменить)',
+    'modal.createProject': 'Создать проект',
+    'modal.newIssue': 'Новая задача',
+    'modal.issueTitle': 'Заголовок',
+    'modal.issueTitlePlaceholder': 'Кратко сформулируйте задачу',
+    'modal.issueDescPlaceholder': 'Подробности, шаги воспроизведения или критерии приёмки…',
+    'modal.tagsPlaceholder': 'backend, urgent',
+    'modal.cardColor': 'Цвет карточки (опционально)',
+    'modal.cardColorNone': 'Без цвета',
+    'modal.createIssue': 'Создать задачу',
+    'modal.requiredFieldsTitle': 'Обязательные поля для перехода',
+
+    // Settings (Unified)
+    'settings.title': 'Настройки',
+    'settings.tabGeneral': 'Общие',
+    'settings.tabWorkspace': 'Пространство и проекты',
+    'settings.tabUsers': 'Пользователи и доступ',
+    'settings.tabMembers': 'Участники и приглашения',
+    'settings.tabAccounts': 'Учётные записи и права',
+    'settings.tabApi': 'API и MCP',
+
+    'settings.themeTitle': 'Тема оформления',
+    'settings.themeDesc': 'Выберите светлую, тёмную или системную тему интерфейса.',
+    'settings.themeSystem': 'Системная',
+    'settings.themeLight': 'Светлая',
+    'settings.themeDark': 'Тёмная',
+    'settings.languageTitle': 'Язык интерфейса',
+    'settings.languageDesc': 'Переключает язык меню, форм и системных подписей.',
+    'settings.langRu': 'Русский',
+    'settings.langEn': 'English',
+    'settings.sessionTitle': 'Текущая сессия',
+    'settings.accessMatrixTitle': 'Доступ к проектам в текущем пространстве',
+    'settings.workspaceEditTitle': 'Текущее пространство',
+    'settings.workspaceCreateTitle': 'Создать пространство',
+    'settings.workspaceDeleteBtn': 'Удалить пространство',
+    'settings.projectsOrderTitle': 'Проекты пространства (перетаскивайте для смены порядка)',
+    'settings.projectsOrderHint': 'Порядок проектов синхронизируется с боковым меню.',
+    'settings.projectsEmpty': 'В пространстве пока нет проектов.',
+    'settings.createProjectTitle': 'Создать проект из шаблона',
+    'settings.membersTitle': 'Участники пространства',
+    'settings.ownershipTitle': 'Передача владения пространством',
+    'settings.ownershipDesc': 'Передайте роль владельца существующему участнику. Вы останетесь администратором пространства.',
+    'settings.ownershipSelect': 'Новый владелец',
+    'settings.ownershipBtn': 'Передать владение',
+    'settings.ownershipCurrent': 'Текущий владелец',
+    'settings.ownershipNoCandidates': 'Нет других участников для передачи владения.',
+    'settings.invitationsTitle': 'Приглашения в пространство',
+    'settings.invitationsCreate': 'Создать приглашение',
+    'settings.invitationsDays': 'Срок (дней)',
+    'settings.invitationsEmpty': 'Приглашений пока нет.',
+    'settings.invitationsCopyLink': 'Копировать ссылку',
+    'settings.invStatusPending': 'Ожидает',
+    'settings.invStatusAccepted': 'Принято',
+    'settings.invStatusRevoked': 'Отозвано',
+    'settings.invStatusExpired': 'Истекло',
+
+    // Invitation acceptance page
+    'invite.title': 'Приглашение в пространство',
+    'invite.workspace': 'Пространство',
+    'invite.invitedBy': 'Пригласил',
+    'invite.role': 'Назначаемая роль',
+    'invite.forEmail': 'Для адреса',
+    'invite.signedInAs': 'Вы вошли как',
+    'invite.expiresAt': 'Действует до',
+    'invite.acceptBtn': 'Принять приглашение',
+    'invite.goHome': 'Перейти в трекер',
+    'invite.mismatchError': 'Адрес текущей учётной записи не совпадает с адресом в приглашении.',
+    'invite.expiredError': 'Срок действия приглашения истёк.',
+    'invite.revokedError': 'Приглашение было отозвано администратором.',
+    'invite.acceptedInfo': 'Это приглашение уже принято.',
+    'invite.switchAccount': 'Выйти и сменить аккаунт',
+
+    // Board
+    'board.newBoard': 'Новая доска',
+    'board.newIssue': 'Задача',
+    'board.filterPlaceholder': 'Фильтр задач…',
+    'board.sortManual': 'Вручную',
+    'board.sortPriority': 'По приоритету',
+    'board.sortDueDate': 'По сроку',
+    'board.sortUpdated': 'По обновлению',
+    'board.sortKey': 'По ключу',
+    'board.groupBy': 'Группировка',
+    'board.empty': 'Нет задач',
+    'board.deleteBoard': 'Удалить доску',
+    'board.selectedCount': 'Выбрано: {count}',
+    'board.clearSelection': 'Снять выделение',
+
+    // Issue Detail
+    'issue.back': 'Назад',
+    'issue.inspector': 'Свойства',
+    'issue.comments': 'Комментарии',
+    'issue.history': 'История изменений',
+    'issue.subtasks': 'Подзадачи',
+    'issue.links': 'Связи',
+    'issue.addSubtask': 'Добавить подзадачу',
+    'issue.addLink': 'Добавить связь',
+    'issue.addComment': 'Отправить',
+    'issue.commentPlaceholder': 'Напишите комментарий… (поддерживается @логин)',
+    'issue.archive': 'В архив',
+    'issue.unarchive': 'Из архива',
+    'issue.deleteIssue': 'Удалить задачу',
+    'issue.cardColor': 'Цвет карточки',
+    'issue.noComments': 'Комментариев пока нет',
+    'issue.noHistory': 'История пуста',
+
+    // Canvas
+    'canvas.newCanvas': 'Новый холст',
+    'canvas.addSticky': 'Стикер',
+    'canvas.addSection': 'Секция',
+    'canvas.addTask': 'Задача на холст',
+    'canvas.rename': 'Переименовать',
+    'canvas.deleteCanvas': 'Удалить холст',
+    'canvas.fitView': 'По размеру',
+    'canvas.connect': 'Связать',
+    'canvas.convertToIssue': 'В задачу',
+
+    // Search
+    'search.title': 'Поиск задач',
+    'search.placeholder': 'Поиск по ключу, заголовку, описанию, тегам…',
+    'search.project': 'Проект',
+    'search.results': 'Найдено: {count}',
+    'search.empty': 'Ничего не найдено по заданным фильтрам.',
+    'search.loading': 'Поиск задач…',
+    'search.failed': 'Не удалось получить результаты поиска.',
+    'search.previous': 'Предыдущая страница',
+    'search.next': 'Следующая страница',
+
+    // Project Settings
+    'projSettings.title': 'Настройки проекта',
+    'projSettings.tabGeneral': 'Основные',
+    'projSettings.tabFields': 'Поля',
+    'projSettings.tabWorkflow': 'Процесс и типы',
+    'projSettings.tabStatuses': 'Статусы',
+    'projSettings.tabTypes': 'Типы и переходы',
+    'projSettings.tabAccess': 'Доступ',
+    'projSettings.deleteProject': 'Удалить проект',
+  },
+  en: {
+    // Navigation & Shell
+    'nav.workspace': 'Workspace',
+    'nav.search': 'Search',
+    'nav.projects': 'Projects',
+    'nav.boards': 'Boards',
+    'nav.canvas': 'Canvas',
+    'nav.settings': 'Settings',
+    'nav.newWorkspace': 'New workspace',
+    'nav.newProject': 'New project',
+    'nav.projectSettings': 'Project settings',
+    'nav.privateProject': 'Private project',
+    'nav.logout': 'Sign out',
+    'nav.notifications': 'Notifications',
+    'nav.markAllRead': 'Mark all read',
+    'nav.noNotifications': 'No notifications',
+    'nav.restricted': 'Restricted',
+    'nav.menu': 'Navigation menu',
+
+    // Roles
+    'role.workspace_owner': 'Owner',
+    'role.workspace_admin': 'Admin',
+    'role.project_admin': 'Project admin',
+    'role.member': 'Member',
+    'role.viewer': 'Viewer',
+    'role.none': 'No access',
+    'role.inherit': 'Inherited (from workspace)',
+
+    // Common actions & fields
+    'common.create': 'Create',
+    'common.save': 'Save',
+    'common.cancel': 'Cancel',
+    'common.delete': 'Delete',
+    'common.edit': 'Edit',
+    'common.close': 'Close',
+    'common.copy': 'Copy',
+    'common.copied': 'Copied',
+    'common.apply': 'Apply',
+    'common.reset': 'Reset',
+    'common.name': 'Name',
+    'common.key': 'Key',
+    'common.slug': 'Slug (URL)',
+    'common.description': 'Description',
+    'common.template': 'Template',
+    'common.status': 'Status',
+    'common.type': 'Type',
+    'common.priority': 'Priority',
+    'common.assignee': 'Assignee',
+    'common.requester': 'Requester',
+    'common.dueDate': 'Due date',
+    'common.tags': 'Tags',
+    'common.parent': 'Parent',
+    'common.actions': 'Actions',
+    'common.role': 'Role',
+    'common.email': 'Email',
+    'common.login': 'Username',
+    'common.password': 'Password',
+    'common.none': 'None',
+    'common.unassigned': 'Unassigned',
+    'common.all': 'All',
+    'common.loading': 'Loading…',
+    'common.notFound': 'Not found',
+    'common.confirm': 'Confirm',
+    'common.revoke': 'Revoke',
+    'common.searchPlaceholder': 'Search…',
+    'common.noMatches': 'No matches',
+
+    // Auth / Login / Setup
+    'auth.titleSetup': 'Initial setup',
+    'auth.titleLogin': 'Sign in to workspace',
+    'auth.subtitleSetup': 'Create the first administrator and workspace.',
+    'auth.subtitleLogin': 'Enter your account username (or email) and password.',
+    'auth.loggedOut': 'You have signed out.',
+    'auth.fullName': 'Full name',
+    'auth.workspaceName': 'Workspace name',
+    'auth.loginOrEmail': 'Username or email',
+    'auth.submitSetup': 'Create admin and sign in',
+    'auth.submitLogin': 'Sign in',
+    'auth.submitting': 'Working…',
+
+    // Modals (Workspace / Project / Issue)
+    'modal.newWorkspace': 'New workspace',
+    'modal.workspacePlaceholder': 'Workspace name',
+    'modal.newProject': 'New project',
+    'modal.projectNamePlaceholder': 'Project name',
+    'modal.projectKeyLabel': 'Key (2-6 chars)',
+    'modal.projectSlugHint': 'Auto-transliterated from name (editable)',
+    'modal.createProject': 'Create project',
+    'modal.newIssue': 'New issue',
+    'modal.issueTitle': 'Title',
+    'modal.issueTitlePlaceholder': 'Summarize the issue',
+    'modal.issueDescPlaceholder': 'Details, reproduction steps, or acceptance criteria…',
+    'modal.tagsPlaceholder': 'backend, urgent',
+    'modal.cardColor': 'Card color (optional)',
+    'modal.cardColorNone': 'No color',
+    'modal.createIssue': 'Create issue',
+    'modal.requiredFieldsTitle': 'Required fields for transition',
+
+    // Settings (Unified)
+    'settings.title': 'Settings',
+    'settings.tabGeneral': 'General',
+    'settings.tabWorkspace': 'Workspace & Projects',
+    'settings.tabUsers': 'Users & Access',
+    'settings.tabMembers': 'Members & Invitations',
+    'settings.tabAccounts': 'Accounts & Permissions',
+    'settings.tabApi': 'API & MCP',
+
+    'settings.themeTitle': 'Appearance',
+    'settings.themeDesc': 'Choose light, dark, or system theme.',
+    'settings.themeSystem': 'System',
+    'settings.themeLight': 'Light',
+    'settings.themeDark': 'Dark',
+    'settings.languageTitle': 'Language',
+    'settings.languageDesc': 'Switch the interface language between Russian and English.',
+    'settings.langRu': 'Русский',
+    'settings.langEn': 'English',
+    'settings.sessionTitle': 'Current session',
+    'settings.accessMatrixTitle': 'Project access in current workspace',
+    'settings.workspaceEditTitle': 'Current workspace',
+    'settings.workspaceCreateTitle': 'Create workspace',
+    'settings.workspaceDeleteBtn': 'Delete workspace',
+    'settings.projectsOrderTitle': 'Workspace projects (drag to reorder)',
+    'settings.projectsOrderHint': 'Project order syncs with the sidebar navigation.',
+    'settings.projectsEmpty': 'No projects in this workspace yet.',
+    'settings.createProjectTitle': 'Create project from template',
+    'settings.membersTitle': 'Workspace members',
+    'settings.ownershipTitle': 'Transfer workspace ownership',
+    'settings.ownershipDesc': 'Transfer ownership to an existing workspace member. Your role will become Workspace Admin.',
+    'settings.ownershipSelect': 'New owner',
+    'settings.ownershipBtn': 'Transfer ownership',
+    'settings.ownershipCurrent': 'Current owner',
+    'settings.ownershipNoCandidates': 'No other workspace members available.',
+    'settings.invitationsTitle': 'Workspace invitations',
+    'settings.invitationsCreate': 'Create invitation',
+    'settings.invitationsDays': 'Expires (days)',
+    'settings.invitationsEmpty': 'No invitations yet.',
+    'settings.invitationsCopyLink': 'Copy link',
+    'settings.invStatusPending': 'Pending',
+    'settings.invStatusAccepted': 'Accepted',
+    'settings.invStatusRevoked': 'Revoked',
+    'settings.invStatusExpired': 'Expired',
+
+    // Invitation acceptance page
+    'invite.title': 'Workspace invitation',
+    'invite.workspace': 'Workspace',
+    'invite.invitedBy': 'Invited by',
+    'invite.role': 'Assigned role',
+    'invite.forEmail': 'Invited email',
+    'invite.signedInAs': 'Signed in as',
+    'invite.expiresAt': 'Expires at',
+    'invite.acceptBtn': 'Accept invitation',
+    'invite.goHome': 'Go to tracker',
+    'invite.mismatchError': 'Your signed-in account email does not match the invited email.',
+    'invite.expiredError': 'This invitation has expired.',
+    'invite.revokedError': 'This invitation was revoked by an administrator.',
+    'invite.acceptedInfo': 'This invitation has already been accepted.',
+    'invite.switchAccount': 'Sign out and switch account',
+
+    // Board
+    'board.newBoard': 'New board',
+    'board.newIssue': 'Issue',
+    'board.filterPlaceholder': 'Filter issues…',
+    'board.sortManual': 'Manual',
+    'board.sortPriority': 'Priority',
+    'board.sortDueDate': 'Due date',
+    'board.sortUpdated': 'Updated',
+    'board.sortKey': 'Key',
+    'board.groupBy': 'Group by',
+    'board.empty': 'No issues',
+    'board.deleteBoard': 'Delete board',
+    'board.selectedCount': 'Selected: {count}',
+    'board.clearSelection': 'Clear selection',
+
+    // Issue Detail
+    'issue.back': 'Back',
+    'issue.inspector': 'Properties',
+    'issue.comments': 'Comments',
+    'issue.history': 'Activity history',
+    'issue.subtasks': 'Subtasks',
+    'issue.links': 'Links',
+    'issue.addSubtask': 'Add subtask',
+    'issue.addLink': 'Add link',
+    'issue.addComment': 'Send',
+    'issue.commentPlaceholder': 'Write a comment… (@handle supported)',
+    'issue.archive': 'Archive',
+    'issue.unarchive': 'Unarchive',
+    'issue.deleteIssue': 'Delete issue',
+    'issue.cardColor': 'Card color',
+    'issue.noComments': 'No comments yet',
+    'issue.noHistory': 'History is empty',
+
+    // Canvas
+    'canvas.newCanvas': 'New canvas',
+    'canvas.addSticky': 'Sticky',
+    'canvas.addSection': 'Section',
+    'canvas.addTask': 'Add issue',
+    'canvas.rename': 'Rename',
+    'canvas.deleteCanvas': 'Delete canvas',
+    'canvas.fitView': 'Fit view',
+    'canvas.connect': 'Connect',
+    'canvas.convertToIssue': 'To issue',
+
+    // Search
+    'search.title': 'Search issues',
+    'search.placeholder': 'Search by key, title, description, tags…',
+    'search.project': 'Project',
+    'search.results': 'Found: {count}',
+    'search.empty': 'No issues match your filters.',
+    'search.loading': 'Searching issues…',
+    'search.failed': 'Could not load search results.',
+    'search.previous': 'Previous page',
+    'search.next': 'Next page',
+
+    // Project Settings
+    'projSettings.title': 'Project settings',
+    'projSettings.tabGeneral': 'General',
+    'projSettings.tabFields': 'Fields',
+    'projSettings.tabWorkflow': 'Workflow',
+    'projSettings.tabStatuses': 'Statuses',
+    'projSettings.tabTypes': 'Types & transitions',
+    'projSettings.tabAccess': 'Access',
+    'projSettings.deleteProject': 'Delete project',
+  },
+};
+
+export function t(key: string, params?: Record<string, string | number>): string {
+  const dict = messages[locale.value] || messages.ru;
+  let str = dict[key] ?? messages.ru[key] ?? key;
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+    }
+  }
+  return str;
+}

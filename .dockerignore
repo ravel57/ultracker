@@ -1,0 +1,15 @@
+.env
+.env.*
+**/.env
+**/.env.*
+.git
+.idea
+pg_data
+frontend/node_modules
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+backend/.gradle
+backend/.kotlin
+backend/build
+backend/src/main/resources/static

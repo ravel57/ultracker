@@ -1,0 +1,22 @@
+# Built frontend static files copied by build_front.sh
+backend/src/main/resources/static/*
+
+# Backend build & IDE
+backend/.gradle/
+backend/build/
+.gradle/
+build/
+.idea/
+*.iml
+.DS_Store
+
+# Frontend build & deps
+frontend/node_modules/
+frontend/dist/
+
+# Local env
+.env
+
+# Playwright run output
+frontend/playwright-report/
+frontend/test-results/
