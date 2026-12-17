@@ -217,8 +217,8 @@ function onCanvasDrop(targetId: string, event: DragEvent) {
           <span class="field-label">{{ en ? 'Canvas name' : 'Название холста' }} <span class="field-required">*</span></span>
           <input v-model="newName" class="input input-sm" required :disabled="saving" :placeholder="en ? 'e.g. Architecture map' : 'Например: Схема архитектуры'" />
         </label>
-        <button type="submit" class="btn btn-primary btn-sm" :disabled="saving || !newName.trim()">{{ t('common.create') }}</button>
         <button type="button" class="btn btn-sm" :disabled="saving" @click="creating = false">{{ t('common.cancel') }}</button>
+        <button type="submit" class="btn btn-primary btn-sm" :disabled="saving || !newName.trim()">{{ t('common.create') }}</button>
       </div>
     </form>
 
@@ -245,9 +245,8 @@ function onCanvasDrop(targetId: string, event: DragEvent) {
           @move="(direction) => moveCanvas(canvas.id, direction)"
         />
         <form v-if="canEdit && edit && edit.id === canvas.id" class="canvas-settings-rename" @submit.prevent="renameCanvas" @keydown.esc.prevent="cancelRename">
-          <input v-model="edit.name" class="input input-sm" :aria-label="en ? 'Canvas name' : 'Название холста'" required :disabled="saving" />
-          <button type="submit" class="btn btn-primary btn-sm" :disabled="saving || !edit.name.trim()">{{ t('common.save') }}</button>
-          <button type="button" class="btn btn-sm" :disabled="saving" @click="cancelRename">{{ t('common.cancel') }}</button>
+          <input v-model="edit.name" class="input input-sm" :aria-label="en ? 'Canvas name' : 'Название холста'" required :disabled="saving" autofocus @blur="renameCanvas" />
+          <button type="button" class="btn btn-sm" :disabled="saving" @mousedown.prevent @click="cancelRename">{{ t('common.cancel') }}</button>
         </form>
         <template v-else>
           <RouterLink :to="projectPath(projectId, `canvases/${canvas.id}`)" class="flat-list-link">

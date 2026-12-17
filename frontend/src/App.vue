@@ -206,7 +206,7 @@ function projectIssueCount(projectId: string): number {
       <div class="brand-row" style="flex:1;min-width:0">
         <Terminal :size="14" class="brand-icon" />
         <span class="brand-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-          {{ activeWs?.name || 'ULTracker' }}
+          {{ activeWs?.name || 'ULTasker' }}
         </span>
       </div>
       <button
@@ -231,7 +231,7 @@ function projectIssueCount(projectId: string): number {
       <div class="sidebar-brand" style="display:flex;align-items:center;justify-content:space-between">
         <div class="brand-row">
           <Terminal :size="15" class="brand-icon" />
-          <span class="brand-name">ULTracker</span>
+          <span class="brand-name">ULTasker</span>
         </div>
         <button
           type="button"

@@ -1,1 +1,1 @@
-rootProject.name = "ultracker-backend"
+rootProject.name = "ultasker-backend"

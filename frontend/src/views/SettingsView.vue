@@ -29,6 +29,7 @@ import {
 } from 'lucide-vue-next';
 import ComboBox from '../components/ComboBox.vue';
 import OrderHandle from '../components/OrderHandle.vue';
+import WorkspaceTemplateEditor from '../components/WorkspaceTemplateEditor.vue';
 import { confirmDialog } from '../confirm';
 import { locale, setLocale, t } from '../i18n';
 import { applyTheme, themeMode } from '../theme';
@@ -102,11 +103,17 @@ watch(
 );
 
 async function saveWorkspace() {
-  if (!ws.value || !wsEditName.value.trim()) return;
+  if (!ws.value || !canAdminWs.value) return;
+  const clean = wsEditName.value.trim();
+  if (!clean) {
+    wsEditName.value = ws.value.name;
+    return;
+  }
+  if (clean === ws.value.name) return;
   await mutate(
     `/api/ui/workspaces/${ws.value.id}`,
     'PATCH',
-    { name: wsEditName.value.trim() },
+    { name: clean },
     locale.value === 'en' ? 'Workspace updated' : 'Пространство обновлено'
   );
 }
@@ -278,6 +285,50 @@ function onProjectSlugInput(e: Event) {
 const templateOptions = computed(() =>
   (ws.value?.templates || []).map((tpl) => ({ value: tpl.id, label: tpl.name }))
 );
+
+const showCreateTplForm = ref(false);
+const createTplForm = reactive({ name: '', description: '', baseTemplateId: '__blank' });
+const editingTplId = ref<string | null>(null);
+
+const createTplBaseOptions = computed(() => [
+  { value: '__blank', label: locale.value === 'en' ? 'Blank template (from scratch)' : 'Пустой шаблон (с нуля)' },
+  ...templateOptions.value,
+]);
+
+async function createWorkspaceTemplate() {
+  if (!ws.value || !createTplForm.name.trim()) return;
+  const res = await mutate<{ id?: string }>(
+    `/api/ui/workspaces/${ws.value.id}/templates`,
+    'POST',
+    {
+      name: createTplForm.name.trim(),
+      description: createTplForm.description.trim(),
+      baseTemplateId: createTplForm.baseTemplateId || '__blank',
+    },
+    locale.value === 'en' ? 'Template created' : 'Шаблон проекта создан'
+  );
+  if (res.ok) {
+    createTplForm.name = '';
+    createTplForm.description = '';
+    showCreateTplForm.value = false;
+    if (res.data?.id) editingTplId.value = res.data.id;
+  }
+}
+
+async function deleteWorkspaceTemplate(tpl: { id: string; name: string }) {
+  if (!ws.value) return;
+  const ok = await confirmDialog(
+    locale.value === 'en' ? `Delete project template "${tpl.name}"?` : `Удалить шаблон проекта «${tpl.name}»?`
+  );
+  if (!ok) return;
+  if (editingTplId.value === tpl.id) editingTplId.value = null;
+  await mutate(
+    `/api/ui/workspaces/${ws.value.id}/templates/${encodeURIComponent(tpl.id)}`,
+    'DELETE',
+    undefined,
+    locale.value === 'en' ? 'Template deleted' : 'Шаблон удалён'
+  );
+}
 
 async function createProject() {
   if (!ws.value || !projectForm.name.trim() || !projectForm.key.trim()) return;
@@ -610,7 +661,7 @@ const mcpClientConfigJson = computed(() => {
   return JSON.stringify(
     {
       mcpServers: {
-        ultracker: {
+        ultasker: {
           url: mcpEndpointUrl.value,
           headers: {
             Authorization: `Bearer ${tokenVal}`,
@@ -662,22 +713,22 @@ function buildEnvContent(token?: {
     ? tokenProjects.value.filter((p) => token.projectIds!.includes(p.id))
     : tokenProjects.value;
   const lines = [
-    '# ULTracker integration configuration',
+    '# ULTasker integration configuration',
     ...(token?.name ? [`# Token: ${token.name}${channel ? ` (${channel})` : ''}`] : []),
-    `ULTRACKER_URL=${origin}`,
-    `ULTRACKER_API_URL=${origin}/api/v1`,
-    `ULTRACKER_MCP_URL=${origin}/mcp`,
-    ...(activeWs ? [`ULTRACKER_WORKSPACE_ID=${activeWs.id}`, `ULTRACKER_WORKSPACE_SLUG=${activeWs.slug}`] : []),
+    `ULTASKER_URL=${origin}`,
+    `ULTASKER_API_URL=${origin}/api/v1`,
+    `ULTASKER_MCP_URL=${origin}/mcp`,
+    ...(activeWs ? [`ULTASKER_WORKSPACE_ID=${activeWs.id}`, `ULTASKER_WORKSPACE_SLUG=${activeWs.slug}`] : []),
     ...(scopedProjects.length === 1
-      ? [`ULTRACKER_PROJECT_ID=${scopedProjects[0].id}`, `ULTRACKER_PROJECT_KEY=${scopedProjects[0].key}`]
+      ? [`ULTASKER_PROJECT_ID=${scopedProjects[0].id}`, `ULTASKER_PROJECT_KEY=${scopedProjects[0].key}`]
       : scopedProjects.length > 1
         ? [`# Available projects: ${scopedProjects.map((p) => `${p.key}=${p.id}`).join(', ')}`]
         : []),
-    `ULTRACKER_TOKEN=${tokenVal || '<INSERT_ULTRACKER_JWT_TOKEN>'}`,
+    `ULTASKER_TOKEN=${tokenVal || '<INSERT_ULTASKER_JWT_TOKEN>'}`,
     ...(channel === 'MCP' && tokenVal
-      ? [`ULTRACKER_MCP_TOKEN=${tokenVal}`]
+      ? [`ULTASKER_MCP_TOKEN=${tokenVal}`]
       : channel === 'REST API' && tokenVal
-        ? [`ULTRACKER_API_TOKEN=${tokenVal}`]
+        ? [`ULTASKER_API_TOKEN=${tokenVal}`]
         : []),
     '',
   ];
@@ -884,15 +935,14 @@ async function onLogout() {
             <form style="display:flex;flex-direction:column;gap:8px" @submit.prevent="saveWorkspace">
               <div class="field-group">
                 <label class="field-label">{{ t('common.name') }}</label>
-                <input v-model="wsEditName" class="input" required :disabled="!canAdminWs" />
+                <input v-model="wsEditName" class="input" required :disabled="!canAdminWs" @blur="saveWorkspace" />
               </div>
               <div class="field-group">
                 <label class="field-label">Slug</label>
                 <input class="input mono" :value="ws.slug" disabled />
               </div>
-              <div v-if="canAdminWs" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <button type="submit" class="btn btn-primary btn-sm">{{ t('common.save') }}</button>
-                <button v-if="isWsOwner" type="button" class="btn btn-danger btn-sm" @click="deleteWorkspace">
+              <div v-if="canAdminWs && isWsOwner" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-danger btn-sm" @click="deleteWorkspace">
                   <Trash2 :size="12" />
                   <span>{{ t('settings.workspaceDeleteBtn') }}</span>
                 </button>
@@ -976,9 +1026,9 @@ async function onLogout() {
                 </label>
               </div>
             </div>
-            <div style="display:flex;gap:8px;margin-top:10px">
-              <button type="submit" class="btn btn-primary btn-sm">{{ t('modal.createProject') }}</button>
+            <div class="form-actions">
               <button type="button" class="btn btn-sm" @click="showCreateProjectForm = false">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn btn-primary btn-sm">{{ t('modal.createProject') }}</button>
             </div>
           </form>
 
@@ -1051,7 +1101,83 @@ async function onLogout() {
           <div v-else class="empty-state" style="padding:18px 0">{{ t('settings.projectsEmpty') }}</div>
         </section>
 
-        <section v-else class="flat-section">
+        <section v-if="ws && canAdminWs" class="flat-section">
+          <div class="sec-head-line">
+            <span class="sec-label">{{ locale === 'en' ? 'Project templates' : 'Шаблоны проектов' }} ({{ ws.templates.length }})</span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': !showCreateTplForm }"
+              @click="showCreateTplForm = !showCreateTplForm"
+            >
+              <Plus v-if="!showCreateTplForm" :size="12" />
+              <X v-else :size="12" />
+              <span>{{ showCreateTplForm ? t('common.close') : (locale === 'en' ? 'New template' : 'Новый шаблон') }}</span>
+            </button>
+          </div>
+
+          <form v-if="showCreateTplForm" class="settings-inline-card" style="margin-bottom:12px" @submit.prevent="createWorkspaceTemplate">
+            <div class="form-grid">
+              <div class="field-group">
+                <label class="field-label">{{ t('common.name') }} <span class="field-required">*</span></label>
+                <input v-model="createTplForm.name" class="input input-sm" required :placeholder="locale === 'en' ? 'Template name' : 'Название шаблона'" />
+              </div>
+              <div class="field-group">
+                <label class="field-label">{{ locale === 'en' ? 'Base template' : 'Основа шаблона' }}</label>
+                <ComboBox v-model="createTplForm.baseTemplateId" :options="createTplBaseOptions" size="sm" />
+              </div>
+              <div class="field-group" style="grid-column:1 / -1">
+                <label class="field-label">{{ t('common.description') }}</label>
+                <input v-model="createTplForm.description" class="input input-sm" :placeholder="t('common.description')" />
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-sm" @click="showCreateTplForm = false">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn btn-primary btn-sm">{{ t('common.create') }}</button>
+            </div>
+          </form>
+
+          <div class="settings-list">
+            <div v-for="tpl in ws.templates" :key="tpl.id" class="sub-item-row" style="cursor:default;flex-wrap:wrap">
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span>{{ tpl.name }}</span>
+                  <span class="badge mono">{{ tpl.statuses.length }} {{ locale === 'en' ? 'statuses' : 'статусов' }}</span>
+                  <span class="badge mono">{{ tpl.issueTypes.length }} {{ locale === 'en' ? 'types' : 'типов' }}</span>
+                  <span class="badge mono">{{ tpl.customFields.length }} {{ locale === 'en' ? 'fields' : 'полей' }}</span>
+                </div>
+                <div v-if="tpl.description" style="font-size:12px;color:var(--text-muted);margin-top:2px">{{ tpl.description }}</div>
+              </div>
+              <div style="display:flex;gap:4px">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :class="{ 'btn-primary': editingTplId === tpl.id }"
+                  @click="editingTplId = editingTplId === tpl.id ? null : tpl.id"
+                >
+                  {{ editingTplId === tpl.id ? t('common.close') : (locale === 'en' ? 'Configure' : 'Настроить') }}
+                </button>
+                <button
+                  v-if="ws.templates.length > 1"
+                  type="button"
+                  class="btn btn-danger btn-sm"
+                  style="padding:0 6px"
+                  @click="deleteWorkspaceTemplate(tpl)"
+                >
+                  <Trash2 :size="12" />
+                </button>
+              </div>
+              <WorkspaceTemplateEditor
+                v-if="editingTplId === tpl.id"
+                :workspace-id="ws.id"
+                :template="tpl"
+                @close="editingTplId = null"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section v-if="!ws" class="flat-section">
           <div class="empty-state">
             <div style="font-weight:600;color:var(--text-primary)">{{ t('settings.workspaceCreateTitle') }}</div>
             <form style="display:flex;gap:6px;margin-top:8px" @submit.prevent="createWorkspace">
@@ -1144,9 +1270,9 @@ async function onLogout() {
                   <ComboBox v-model="createForm.workspaceRole" :options="createRoleOptions" size="md" />
                 </div>
               </div>
-              <div style="margin-top:12px;display:flex;gap:8px">
-                <button type="submit" class="btn btn-primary btn-sm">{{ t('common.create') }}</button>
+              <div class="form-actions">
                 <button type="button" class="btn btn-sm" @click="showAddAccountForm = false">{{ t('common.cancel') }}</button>
+                <button type="submit" class="btn btn-primary btn-sm">{{ t('common.create') }}</button>
               </div>
             </form>
           </div>
@@ -1368,9 +1494,9 @@ async function onLogout() {
                 <input v-model.number="inviteForm.expiresInDays" type="number" min="1" max="90" class="input" />
               </div>
             </div>
-            <div style="display:flex;gap:8px;margin-top:10px">
-              <button type="submit" class="btn btn-primary btn-sm">{{ t('settings.invitationsCreate') }}</button>
+            <div class="form-actions">
               <button type="button" class="btn btn-sm" @click="showInviteForm = false">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn btn-primary btn-sm">{{ t('settings.invitationsCreate') }}</button>
             </div>
           </form>
 
@@ -1561,11 +1687,11 @@ async function onLogout() {
               </div>
             </div>
 
-            <div style="display:flex;gap:8px;margin-top:10px">
+            <div class="form-actions">
+              <button type="button" class="btn btn-sm" @click="showIssueTokenForm = false">{{ t('common.cancel') }}</button>
               <button type="submit" class="btn btn-primary btn-sm" :disabled="restrictTokenProjects && !selectedTokenProjects.length">
                 {{ t('common.create') }}
               </button>
-              <button type="button" class="btn btn-sm" @click="showIssueTokenForm = false">{{ t('common.cancel') }}</button>
             </div>
           </form>
 

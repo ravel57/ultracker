@@ -4,7 +4,10 @@ import { locale } from '../i18n';
 import type { User } from '../types';
 
 const props = defineProps<{ modelValue: string; users: User[]; placeholder: string }>();
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+const emit = defineEmits<{
+  'update:modelValue': [value: string];
+  'files': [files: File[]];
+}>();
 const input = ref<HTMLTextAreaElement>();
 const listId = useId();
 const match = ref<{ start: number; end: number; query: string } | null>(null);
@@ -104,8 +107,51 @@ function onKeyup(event: KeyboardEvent) {
   if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) updateMatch();
 }
 
+function onPaste(event: ClipboardEvent) {
+  const items = event.clipboardData?.items;
+  if (!items) return;
+  const images: File[] = [];
+  for (const item of Array.from(items)) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const f = item.getAsFile();
+      if (f) images.push(f);
+    }
+  }
+  if (images.length) {
+    event.preventDefault();
+    emit('files', images);
+  }
+}
+
+function onDrop(event: DragEvent) {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  const images = Array.from(files).filter((f) => f.type.startsWith('image/'));
+  if (images.length) {
+    event.preventDefault();
+    emit('files', images);
+  }
+}
+
+function insertAtCursor(snippet: string) {
+  const box = input.value;
+  if (!box) {
+    emit('update:modelValue', props.modelValue ? `${props.modelValue}\n${snippet}` : snippet);
+    return;
+  }
+  const start = box.selectionStart ?? props.modelValue.length;
+  const end = box.selectionEnd ?? start;
+  const next = props.modelValue.slice(0, start) + snippet + props.modelValue.slice(end);
+  emit('update:modelValue', next);
+  const pos = start + snippet.length;
+  nextTick(() => {
+    box.focus();
+    box.setSelectionRange(pos, pos);
+  });
+}
+
 watch(() => props.modelValue, (value) => { if (!value) match.value = null; });
-defineExpose({ focus: () => input.value?.focus() });
+defineExpose({ focus: () => input.value?.focus(), insertAtCursor });
 </script>
 
 <template>
@@ -116,6 +162,7 @@ defineExpose({ focus: () => input.value?.focus() });
       :aria-activedescendant="suggestions.length ? `${listId}-${Math.min(active, suggestions.length - 1)}` : undefined"
       @input="updateText" @click="updateMatch" @keyup="onKeyup" @keydown="onKeydown"
       @compositionstart="startComposition" @compositionend="finishComposition"
+      @paste="onPaste" @dragover.prevent @drop="onDrop"
       @blur="match = null"
     />
     <ul v-if="suggestions.length" :id="listId" class="mention-list" role="listbox" :aria-label="locale === 'en' ? 'Mention a user' : 'Упомянуть пользователя'">

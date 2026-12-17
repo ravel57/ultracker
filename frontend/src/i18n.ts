@@ -2,7 +2,7 @@ import { ref } from 'vue';
 
 export type Locale = 'ru' | 'en';
 
-const STORAGE_KEY = 'ultracker_locale_v1';
+const STORAGE_KEY = 'ultasker_locale_v1';
 
 function detectInitialLocale(): Locale {
   try {

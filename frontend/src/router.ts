@@ -9,6 +9,7 @@ import SearchView from './views/SearchView.vue';
 import ProjectSettingsView from './views/ProjectSettingsView.vue';
 import SettingsView from './views/SettingsView.vue';
 import AcceptInvitationView from './views/AcceptInvitationView.vue';
+import ErrorView from './views/ErrorView.vue';
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -44,7 +45,8 @@ export const router = createRouter({
     },
     { path: '/settings', name: 'settings', component: SettingsView },
     { path: '/invitations/:token', name: 'invitation', component: AcceptInvitationView },
-    { path: '/:pathMatch(.*)*', redirect: '/' },
+    { path: '/error/:code?', name: 'error', component: ErrorView, meta: { public: true } },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: ErrorView, props: { code: 404 }, meta: { public: true } },
   ],
 });
 

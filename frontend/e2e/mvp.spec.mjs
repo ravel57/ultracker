@@ -10,7 +10,7 @@ async function post(api, path, data) {
 }
 
 test('board, issue, canvas and project visibility on a clean instance', async ({ browser, page }) => {
-  const password = process.env.ULTRACKER_E2E_PASSWORD || randomUUID();
+  const password = process.env.ULTASKER_E2E_PASSWORD || randomUUID();
   await post(page.request, '/api/auth/setup', {
     name: 'Smoke owner', handle: 'smokeowner', email: 'owner@example.invalid', password, workspaceName: 'Smoke workspace',
   });

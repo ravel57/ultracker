@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Archive, ArrowLeft, History, Link2, MessageSquare, Plus, Reply, Trash2, X } from 'lucide-vue-next';
-import { sendKeepaliveJson } from '../api';
+import { Archive, ArrowLeft, Eye, History, ImagePlus, Link2, MessageSquare, Pencil, Plus, Reply, Trash2, X } from 'lucide-vue-next';
+import { sendKeepaliveJson, uploadIssueImage } from '../api';
 import ComboBox from '../components/ComboBox.vue';
 import { confirmDialog } from '../confirm';
 import CustomFieldInput from '../components/CustomFieldInput.vue';
 import CreateIssueModal from '../components/CreateIssueModal.vue';
+import ErrorStateCard from '../components/ErrorStateCard.vue';
 import IssueChecklists from '../components/IssueChecklists.vue';
+import MarkdownContent from '../components/MarkdownContent.vue';
 import RequiredIssueFields from '../components/RequiredIssueFields.vue';
 import MentionTextarea from '../components/MentionTextarea.vue';
 import type { MissingField } from '../types';
@@ -57,7 +59,21 @@ const activeTab = ref<'comments' | 'history'>('comments');
 const createSubtaskOpen = ref(false);
 const titleDraft = ref('');
 const descDraft = ref('');
+const editingDesc = ref(false);
+const descPreview = ref(false);
+const descTextarea = ref<HTMLTextAreaElement>();
+const descEditorBox = ref<HTMLElement>();
+const descFileInput = ref<HTMLInputElement>();
+const descUploading = ref(false);
 const commentDraft = ref('');
+const commentPreview = ref(false);
+const commentFileInput = ref<HTMLInputElement>();
+const commentUploading = ref(false);
+const editingCommentId = ref<string | null>(null);
+const editingCommentDraft = ref('');
+const editingCommentPreview = ref(false);
+const editingCommentBusy = ref(false);
+const editingCommentInput = ref<InstanceType<typeof MentionTextarea>>();
 const replyToId = ref<string | null>(null);
 const commentInput = ref<InstanceType<typeof MentionTextarea>>();
 const commentBusy = ref(false);
@@ -69,7 +85,13 @@ const linkForm = reactive({ linkTypeId: '', targetIssueId: '' });
 const required = ref<{ patch: Record<string, unknown>; fields: MissingField[]; values: Record<string, unknown>; error: string } | null>(null);
 watch(() => issue.value?.id, () => {
   required.value = null;
+  editingDesc.value = false;
+  descPreview.value = false;
   commentDraft.value = '';
+  commentPreview.value = false;
+  editingCommentId.value = null;
+  editingCommentDraft.value = '';
+  editingCommentPreview.value = false;
   replyToId.value = null;
   tagDraft.value = '';
 });
@@ -206,6 +228,148 @@ async function applyWithRequirements(patch: Record<string, unknown>, values: Rec
   else if (response?.missingFields?.length) {
     required.value = { patch, fields: response.missingFields, error: response.error || '', values: { ...values } };
   }
+}
+
+function startEditDesc() {
+  if (!canEdit.value) return;
+  editingDesc.value = true;
+  descPreview.value = false;
+  nextTick(() => descTextarea.value?.focus());
+}
+
+async function finishEditDesc() {
+  await saveTitleAndDesc();
+  editingDesc.value = false;
+  descPreview.value = false;
+}
+
+function onDescFocusOut(event: FocusEvent) {
+  if (descUploading.value) return;
+  const next = event.relatedTarget as Node | null;
+  if (next && descEditorBox.value?.contains(next)) return;
+  void finishEditDesc();
+}
+
+function insertIntoDesc(snippet: string) {
+  const el = descTextarea.value;
+  if (!el) {
+    descDraft.value = descDraft.value ? `${descDraft.value}\n${snippet}` : snippet;
+    return;
+  }
+  const start = el.selectionStart ?? descDraft.value.length;
+  const end = el.selectionEnd ?? start;
+  descDraft.value = descDraft.value.slice(0, start) + snippet + descDraft.value.slice(end);
+  const pos = start + snippet.length;
+  nextTick(() => {
+    el.focus();
+    el.setSelectionRange(pos, pos);
+  });
+}
+
+async function uploadImagesToTarget(files: File[], target: 'desc' | 'comment' | 'editComment') {
+  if (!issue.value || !canEdit.value || !files.length) return;
+  const flag = target === 'desc' ? descUploading : commentUploading;
+  flag.value = true;
+  try {
+    const snippets: string[] = [];
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) {
+        pushToast('error', locale.value === 'en' ? 'Only images are supported' : 'Поддерживаются только изображения');
+        continue;
+      }
+      const res = await uploadIssueImage(issue.value.id, file);
+      if (res.ok && res.data?.url) {
+        const alt = res.data.filename.replace(/[\[\]]/g, '') || 'image';
+        snippets.push(`![${alt}](${res.data.url})`);
+      } else {
+        pushToast('error', res.error || (locale.value === 'en' ? 'Image upload failed' : 'Не удалось загрузить изображение'));
+      }
+    }
+    if (snippets.length) {
+      const joined = snippets.join('\n');
+      if (target === 'desc') {
+        insertIntoDesc(joined);
+        await saveTitleAndDesc();
+      } else if (target === 'editComment') {
+        editingCommentPreview.value = false;
+        nextTick(() => editingCommentInput.value?.insertAtCursor(joined));
+      } else {
+        commentPreview.value = false;
+        nextTick(() => commentInput.value?.insertAtCursor(joined));
+      }
+    }
+  } finally {
+    flag.value = false;
+  }
+}
+
+function beginEditComment(cm: { id: string; text: string }) {
+  editingCommentId.value = cm.id;
+  editingCommentDraft.value = cm.text;
+  editingCommentPreview.value = false;
+  nextTick(() => editingCommentInput.value?.focus());
+}
+
+function cancelEditComment() {
+  editingCommentId.value = null;
+  editingCommentDraft.value = '';
+  editingCommentPreview.value = false;
+}
+
+async function saveEditComment() {
+  if (!issue.value || !editingCommentId.value || !editingCommentDraft.value.trim() || editingCommentBusy.value) return;
+  editingCommentBusy.value = true;
+  try {
+    const res = await mutate(
+      `/api/ui/issues/${issue.value.id}/comments/${editingCommentId.value}`,
+      'PATCH',
+      { text: editingCommentDraft.value.trim() },
+      locale.value === 'en' ? 'Comment updated' : 'Комментарий обновлён'
+    );
+    if (res.ok) cancelEditComment();
+  } finally {
+    editingCommentBusy.value = false;
+  }
+}
+
+function onDescPaste(event: ClipboardEvent) {
+  const items = event.clipboardData?.items;
+  if (!items) return;
+  const images: File[] = [];
+  for (const item of Array.from(items)) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile();
+      if (file) images.push(file);
+    }
+  }
+  if (images.length) {
+    event.preventDefault();
+    void uploadImagesToTarget(images, 'desc');
+  }
+}
+
+function onDescDrop(event: DragEvent) {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  const images = Array.from(files).filter((f) => f.type.startsWith('image/'));
+  if (images.length) {
+    event.preventDefault();
+    void uploadImagesToTarget(images, 'desc');
+  }
+}
+
+function onDescFilePicked(event: Event) {
+  const inputEl = event.target as HTMLInputElement;
+  const files = Array.from(inputEl.files || []);
+  inputEl.value = '';
+  if (files.length) void uploadImagesToTarget(files, 'desc');
+}
+
+function onCommentFilePicked(event: Event) {
+  const inputEl = event.target as HTMLInputElement;
+  const files = Array.from(inputEl.files || []);
+  inputEl.value = '';
+  if (files.length) void uploadImagesToTarget(files, 'comment');
 }
 
 async function saveTitleAndDesc() {
@@ -444,15 +608,72 @@ function resolveLinkedIssue(otherId: string) {
             @blur="saveTitleAndDesc"
             @keydown.enter="saveTitleOnEnter"
           />
-          <textarea
-            v-model="descDraft"
-            class="textarea"
-            rows="6"
-            style="margin-top:8px"
-            placeholder="Описание задачи..."
-            :disabled="!canEdit"
-            @blur="saveTitleAndDesc"
-          ></textarea>
+          <div v-if="!editingDesc" class="issue-desc-view" :class="{ 'is-editable': canEdit }" @click="startEditDesc">
+            <MarkdownContent
+              :source="descDraft"
+              :placeholder="canEdit ? (locale === 'en' ? 'Click to add description (Markdown and images supported)...' : 'Нажмите, чтобы добавить описание (поддерживается Markdown и картинки)...') : (locale === 'en' ? 'No description' : 'Нет описания')"
+            />
+            <button
+              v-if="canEdit"
+              type="button"
+              class="btn btn-ghost btn-sm issue-desc-edit-btn"
+              :title="locale === 'en' ? 'Edit description' : 'Редактировать описание'"
+              @click.stop="startEditDesc"
+            >
+              <Pencil :size="12" />
+            </button>
+          </div>
+          <div v-else ref="descEditorBox" class="md-editor-box" style="margin-top:8px" @focusout="onDescFocusOut">
+            <div class="md-editor-bar">
+              <div class="md-editor-tabs">
+                <button type="button" class="btn btn-ghost btn-sm" :class="{ 'is-active': !descPreview }" @click="descPreview = false; nextTick(() => descTextarea?.focus())">
+                  <Pencil :size="12" />
+                  <span>{{ locale === 'en' ? 'Write' : 'Редактор' }}</span>
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" :class="{ 'is-active': descPreview }" @click="descPreview = true">
+                  <Eye :size="12" />
+                  <span>{{ locale === 'en' ? 'Preview' : 'Просмотр' }}</span>
+                </button>
+              </div>
+              <div class="md-editor-actions">
+                <input
+                  ref="descFileInput"
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  multiple
+                  style="display:none"
+                  @change="onDescFilePicked"
+                />
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  :disabled="descUploading"
+                  :title="locale === 'en' ? 'Attach image (or paste/drop)' : 'Прикрепить изображение (или вставьте Ctrl+V)'"
+                  @click="descFileInput?.click()"
+                >
+                  <ImagePlus :size="12" />
+                  <span>{{ descUploading ? (locale === 'en' ? 'Uploading...' : 'Загрузка...') : (locale === 'en' ? 'Image' : 'Картинка') }}</span>
+                </button>
+                <button type="button" class="btn btn-sm" @click="finishEditDesc">
+                  {{ locale === 'en' ? 'Done' : 'Готово' }}
+                </button>
+              </div>
+            </div>
+            <textarea
+              v-if="!descPreview"
+              ref="descTextarea"
+              v-model="descDraft"
+              class="textarea md-editor-textarea"
+              rows="6"
+              :placeholder="locale === 'en' ? 'Issue description (Markdown, paste or drop images)...' : 'Описание задачи (поддерживается Markdown, вставка и перетаскивание картинок)...'"
+              @paste="onDescPaste"
+              @dragover.prevent
+              @drop="onDescDrop"
+            ></textarea>
+            <div v-else class="md-preview-box">
+              <MarkdownContent :source="descDraft" :placeholder="locale === 'en' ? 'Nothing to preview' : 'Нечего предпросматривать'" />
+            </div>
+          </div>
         </div>
 
         <div v-if="canEdit || issue.checklists?.length" class="issue-block">
@@ -556,6 +777,16 @@ function resolveLinkedIssue(otherId: string) {
                     type="button"
                     class="btn btn-ghost btn-sm"
                     style="height:20px;padding:0 4px"
+                    :title="locale === 'en' ? 'Edit comment' : 'Редактировать комментарий'"
+                    @click="beginEditComment(cm)"
+                  >
+                    <Pencil :size="11" />
+                  </button>
+                  <button
+                    v-if="canEdit && (cm.authorId === state.currentUser.id || canAdminProject(project.id))"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    style="height:20px;padding:0 4px"
                     title="Удалить комментарий"
                     @click="deleteComment(cm.id)"
                   >
@@ -571,7 +802,43 @@ function resolveLinkedIssue(otherId: string) {
                 </button>
                 <span v-else class="comment-quote">{{ locale === 'en' ? 'Original comment is unavailable' : 'Исходный комментарий недоступен' }}</span>
               </template>
-              <div class="comment-body">{{ cm.text }}</div>
+              <form
+                v-if="editingCommentId === cm.id"
+                style="margin-top:6px;display:flex;flex-direction:column;gap:6px"
+                @submit.prevent="saveEditComment"
+                @keydown.esc.prevent="cancelEditComment"
+              >
+                <div class="md-editor-bar">
+                  <div class="md-editor-tabs">
+                    <button type="button" class="btn btn-ghost btn-sm" :class="{ 'is-active': !editingCommentPreview }" @click="editingCommentPreview = false">
+                      <Pencil :size="12" />
+                      <span>{{ locale === 'en' ? 'Write' : 'Редактор' }}</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" :class="{ 'is-active': editingCommentPreview }" @click="editingCommentPreview = true">
+                      <Eye :size="12" />
+                      <span>{{ locale === 'en' ? 'Preview' : 'Просмотр' }}</span>
+                    </button>
+                  </div>
+                </div>
+                <MentionTextarea
+                  v-if="!editingCommentPreview"
+                  ref="editingCommentInput"
+                  v-model="editingCommentDraft"
+                  :users="projectUsers"
+                  :placeholder="locale === 'en' ? 'Edit comment...' : 'Редактировать комментарий...'"
+                  @files="(files) => uploadImagesToTarget(files, 'editComment')"
+                />
+                <div v-else class="md-preview-box">
+                  <MarkdownContent :source="editingCommentDraft" :placeholder="locale === 'en' ? 'Nothing to preview' : 'Нечего предпросматривать'" />
+                </div>
+                <div class="form-actions">
+                  <button type="button" class="btn btn-sm" :disabled="editingCommentBusy" @click="cancelEditComment">{{ t('common.cancel') }}</button>
+                  <button type="submit" class="btn btn-primary btn-sm" :disabled="editingCommentBusy || !editingCommentDraft.trim()">{{ t('common.save') }}</button>
+                </div>
+              </form>
+              <div v-else class="comment-body">
+                <MarkdownContent :source="cm.text" />
+              </div>
             </div>
 
             <form v-if="canEdit" style="margin-top:10px;display:flex;flex-direction:column;gap:6px" @submit.prevent="addComment">
@@ -584,8 +851,49 @@ function resolveLinkedIssue(otherId: string) {
                   <X :size="12" />
                 </button>
               </div>
-              <MentionTextarea ref="commentInput" v-model="commentDraft" :users="projectUsers"
-                :placeholder="locale === 'en' ? 'Write a comment… Use @ to mention someone' : 'Написать комментарий… Используйте @ для упоминания'" />
+              <div class="md-editor-bar">
+                <div class="md-editor-tabs">
+                  <button type="button" class="btn btn-ghost btn-sm" :class="{ 'is-active': !commentPreview }" @click="commentPreview = false">
+                    <Pencil :size="12" />
+                    <span>{{ locale === 'en' ? 'Write' : 'Редактор' }}</span>
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm" :class="{ 'is-active': commentPreview }" @click="commentPreview = true">
+                    <Eye :size="12" />
+                    <span>{{ locale === 'en' ? 'Preview' : 'Просмотр' }}</span>
+                  </button>
+                </div>
+                <div class="md-editor-actions">
+                  <input
+                    ref="commentFileInput"
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                    multiple
+                    style="display:none"
+                    @change="onCommentFilePicked"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="commentUploading"
+                    :title="locale === 'en' ? 'Attach image (or paste/drop)' : 'Прикрепить изображение (или вставьте Ctrl+V)'"
+                    @click="commentFileInput?.click()"
+                  >
+                    <ImagePlus :size="12" />
+                    <span>{{ commentUploading ? (locale === 'en' ? 'Uploading...' : 'Загрузка...') : (locale === 'en' ? 'Image' : 'Картинка') }}</span>
+                  </button>
+                </div>
+              </div>
+              <MentionTextarea
+                v-if="!commentPreview"
+                ref="commentInput"
+                v-model="commentDraft"
+                :users="projectUsers"
+                :placeholder="locale === 'en' ? 'Write a comment… Markdown, @mentions, paste/drop images' : 'Написать комментарий… Markdown, @упоминания, вставка/перетаскивание картинок'"
+                @files="(files) => uploadImagesToTarget(files, 'comment')"
+              />
+              <div v-else class="md-preview-box">
+                <MarkdownContent :source="commentDraft" :placeholder="locale === 'en' ? 'Nothing to preview' : 'Нечего предпросматривать'" />
+              </div>
               <div>
                 <button type="submit" class="btn btn-primary btn-sm" :disabled="commentBusy || !commentDraft.trim() || (!!replyToId && !replyTo)">{{ locale === 'en' ? 'Send' : 'Отправить' }}</button>
               </div>
@@ -777,7 +1085,12 @@ function resolveLinkedIssue(otherId: string) {
       </RouterLink>
     </div>
   </section>
-  <section v-else class="empty-state">{{ locale === 'en' ? 'Task not found' : 'Задача не найдена' }}</section>
+  <ErrorStateCard
+    v-else
+    :code="404"
+    :title="locale === 'en' ? 'Task not found' : 'Задача не найдена'"
+    :description="locale === 'en' ? 'The task does not exist, was deleted, or you do not have access to its project.' : 'Задача не существует, была удалена или у вас нет доступа к её проекту.'"
+  />
 </template>
 
 <style scoped>

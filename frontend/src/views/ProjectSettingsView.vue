@@ -4,11 +4,13 @@ import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeftRight, GitBranch, Layers, Link2, Lock, Pencil, Plus, Settings, Sparkles, Tag, Trash2, X } from 'lucide-vue-next';
 import BoardConditionsEditor, { type EditableCondition } from '../components/BoardConditionsEditor.vue';
 import ComboBox from '../components/ComboBox.vue';
+import ErrorStateCard from '../components/ErrorStateCard.vue';
 import BoardDropActionsEditor from '../components/BoardDropActionsEditor.vue';
 import FieldDefinitionOptions from '../components/FieldDefinitionOptions.vue';
 import IssueTypeSettings from '../components/IssueTypeSettings.vue';
 import OrderHandle from '../components/OrderHandle.vue';
 import ProjectCanvasesSettings from '../components/ProjectCanvasesSettings.vue';
+import ProjectIssueTemplatesSettings from '../components/ProjectIssueTemplatesSettings.vue';
 import { confirmDialog } from '../confirm';
 import { locale, t } from '../i18n';
 import {
@@ -33,10 +35,10 @@ import type { Board, BoardColumn, BoardCondition, CustomFieldDef } from '../type
 
 const route = useRoute();
 const router = useRouter();
-const activeTab = ref<'general' | 'fields' | 'workflow' | 'boards' | 'canvases' | 'access'>('general');
+const activeTab = ref<'general' | 'fields' | 'workflow' | 'boards' | 'canvases' | 'templates' | 'access'>('general');
 const workflowSubTab = ref<'types' | 'statuses' | 'priorities' | 'link_types'>('types');
 watch(() => route.query.tab, (tab) => {
-  if (tab === 'boards' || tab === 'canvases' || tab === 'fields' || tab === 'workflow' || tab === 'access') {
+  if (tab === 'boards' || tab === 'canvases' || tab === 'templates' || tab === 'fields' || tab === 'workflow' || tab === 'access') {
     activeTab.value = tab;
   }
 }, { immediate: true });
@@ -659,6 +661,28 @@ const defaultPriorityOptions = computed(() => [
   ...(project.value?.priorities || []).filter((p) => !p.archived).map((p) => ({ value: p.id, label: p.name })),
 ]);
 
+const saveAsTplForm = reactive({ name: '', description: '' });
+const saveAsTplBusy = ref(false);
+
+async function saveAsProjectTemplate() {
+  if (!project.value || !saveAsTplForm.name.trim() || saveAsTplBusy.value) return;
+  saveAsTplBusy.value = true;
+  try {
+    const res = await mutate(
+      `/api/ui/projects/${project.value.id}/save-as-template`,
+      'POST',
+      { name: saveAsTplForm.name.trim(), description: saveAsTplForm.description.trim() },
+      locale.value === 'en' ? 'Project template saved' : 'Шаблон проекта сохранён'
+    );
+    if (res.ok) {
+      saveAsTplForm.name = '';
+      saveAsTplForm.description = '';
+    }
+  } finally {
+    saveAsTplBusy.value = false;
+  }
+}
+
 async function saveIssueDefaults() {
   if (!project.value) return;
   await mutate(
@@ -798,13 +822,27 @@ function statusName(id: string) {
 }
 
 async function saveProjectGeneral() {
-  if (!project.value || !projectForm.name.trim()) return;
+  if (!project.value || !canAdmin.value) return;
+  const cleanName = projectForm.name.trim();
+  const cleanSlug = projectForm.slug.trim();
+  if (!cleanName) {
+    projectForm.name = project.value.name;
+    return;
+  }
+  if (
+    cleanName === project.value.name &&
+    (cleanSlug || project.value.slug) === project.value.slug &&
+    projectForm.description === project.value.description &&
+    projectForm.isPrivate === project.value.isPrivate
+  ) {
+    return;
+  }
   const res = await mutate<{ slug?: string }>(
     `/api/ui/projects/${project.value.id}`,
     'PATCH',
     {
-      name: projectForm.name.trim(),
-      slug: projectForm.slug.trim() || undefined,
+      name: cleanName,
+      slug: cleanSlug || undefined,
       description: projectForm.description,
       isPrivate: projectForm.isPrivate,
     },
@@ -1274,11 +1312,15 @@ async function addPriority() {
   }
 }
 
-async function saveDictionary() {
+async function saveDictionary(closeAfter = false) {
   const draft = dictionaryEdit.value;
-  if (!project.value || !draft) return;
+  if (!project.value || !draft || !draft.name.trim()) return;
   const { kind, id, ...body } = draft;
-  if ((await mutate(`/api/ui/projects/${project.value.id}/${kind}/${id}`, 'PATCH', body)).ok) dictionaryEdit.value = null;
+  const res = await mutate(`/api/ui/projects/${project.value.id}/${kind}/${id}`, 'PATCH', {
+    ...body,
+    name: draft.name.trim(),
+  });
+  if (res.ok && closeAfter) dictionaryEdit.value = null;
 }
 
 async function beginArchive(kind: 'statuses' | 'priorities' | 'types', item: { id: string; name: string; archived: boolean }) {
@@ -1349,6 +1391,9 @@ async function setMemberRole(userId: string, role: string) {
           <button type="button" class="strip-tab" :class="{ active: activeTab === 'canvases' }" @click="activeTab = 'canvases'">
             {{ t('nav.canvas') }}
           </button>
+          <button type="button" class="strip-tab" :class="{ active: activeTab === 'templates' }" @click="activeTab = 'templates'">
+            {{ locale === 'en' ? 'Templates' : 'Шаблоны' }}
+          </button>
           <button type="button" class="strip-tab" :class="{ active: activeTab === 'access' }" @click="activeTab = 'access'">
             {{ t('projSettings.tabAccess') }}
           </button>
@@ -1368,22 +1413,21 @@ async function setMemberRole(userId: string, role: string) {
             </div>
             <div class="field-group">
               <label class="field-label">{{ t('common.name') }} <span class="field-required">*</span></label>
-              <input v-model="projectForm.name" class="input" required :disabled="!canAdmin" />
+              <input v-model="projectForm.name" class="input" required :disabled="!canAdmin" @blur="saveProjectGeneral" />
             </div>
             <div class="field-group">
               <label class="field-label">{{ t('common.slug') }}</label>
-              <input v-model="projectForm.slug" class="input mono" :disabled="!canAdmin" placeholder="project-slug" />
+              <input v-model="projectForm.slug" class="input mono" :disabled="!canAdmin" placeholder="project-slug" @blur="saveProjectGeneral" />
             </div>
             <div class="field-group">
               <label class="field-label">{{ t('common.description') }}</label>
-              <textarea v-model="projectForm.description" class="textarea" rows="3" :disabled="!canAdmin"></textarea>
+              <textarea v-model="projectForm.description" class="textarea" rows="3" :disabled="!canAdmin" @blur="saveProjectGeneral"></textarea>
             </div>
             <label style="display:flex;align-items:center;gap:6px;font-size:12.5px">
-              <input v-model="projectForm.isPrivate" type="checkbox" :disabled="!canAdmin" />
+              <input v-model="projectForm.isPrivate" type="checkbox" :disabled="!canAdmin" @change="saveProjectGeneral" />
               <span>{{ t('nav.privateProject') }}</span>
             </label>
             <div v-if="canAdmin" style="display:flex;align-items:center;gap:8px;margin-top:4px">
-              <button type="submit" class="btn btn-primary btn-sm">{{ t('common.save') }}</button>
               <button type="button" class="btn btn-danger btn-sm" @click="deleteProject">
                 <Trash2 :size="12" />
                 <span>{{ t('projSettings.deleteProject') }}</span>
@@ -1393,17 +1437,34 @@ async function setMemberRole(userId: string, role: string) {
         </section>
         <section class="flat-section">
           <div class="sec-head-line"><span class="sec-label">{{ locale === 'en' ? 'Default values for new issues' : 'Значения по умолчанию для новых задач' }}</span></div>
-          <form class="form-grid" @submit.prevent="saveIssueDefaults">
+          <div class="form-grid">
             <label class="field-group">
               <span class="field-label">{{ t('common.type') }}</span>
-              <ComboBox v-model="defaultsForm.typeId" :options="defaultTypeOptions" size="md" :disabled="!canAdmin" />
+              <ComboBox v-model="defaultsForm.typeId" :options="defaultTypeOptions" size="md" :disabled="!canAdmin" @change="saveIssueDefaults" />
             </label>
             <label class="field-group">
               <span class="field-label">{{ t('common.priority') }}</span>
-              <ComboBox v-model="defaultsForm.priorityId" :options="defaultPriorityOptions" size="md" :disabled="!canAdmin" />
+              <ComboBox v-model="defaultsForm.priorityId" :options="defaultPriorityOptions" size="md" :disabled="!canAdmin" @change="saveIssueDefaults" />
             </label>
-            <div v-if="canAdmin" class="field-group" style="justify-content:flex-end">
-              <button type="submit" class="btn btn-primary btn-sm">{{ t('common.save') }}</button>
+          </div>
+        </section>
+        <section v-if="state.canAdminWorkspace" class="flat-section">
+          <div class="sec-head-line">
+            <span class="sec-label">{{ locale === 'en' ? 'Save project configuration as template' : 'Сохранить настройки проекта как шаблон' }}</span>
+          </div>
+          <form style="max-width:560px;display:flex;flex-direction:column;gap:8px" @submit.prevent="saveAsProjectTemplate">
+            <div class="field-group">
+              <label class="field-label">{{ locale === 'en' ? 'Template name' : 'Название шаблона' }} <span class="field-required">*</span></label>
+              <input v-model="saveAsTplForm.name" class="input input-sm" required :placeholder="locale === 'en' ? 'e.g. Mobile App Template' : 'Например, Шаблон мобильного проекта'" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">{{ t('common.description') }}</label>
+              <input v-model="saveAsTplForm.description" class="input input-sm" :placeholder="locale === 'en' ? 'Short description of included fields and workflow' : 'Краткое описание полей, справочников и workflow'" />
+            </div>
+            <div>
+              <button type="submit" class="btn btn-sm" :disabled="saveAsTplBusy || !saveAsTplForm.name.trim()">
+                {{ locale === 'en' ? 'Save as template' : 'Сохранить как шаблон' }}
+              </button>
             </div>
           </form>
         </section>
@@ -1512,7 +1573,8 @@ async function setMemberRole(userId: string, role: string) {
               </div>
             </template>
 
-            <div style="display:flex;gap:8px">
+            <div class="form-actions">
+              <button type="button" class="btn btn-sm" @click="showAddFieldForm = false">{{ t('common.cancel') }}</button>
               <button
                 type="submit"
                 class="btn btn-primary btn-sm"
@@ -1520,7 +1582,6 @@ async function setMemberRole(userId: string, role: string) {
               >
                 {{ t('common.create') }}
               </button>
-              <button type="button" class="btn btn-sm" @click="showAddFieldForm = false">{{ t('common.cancel') }}</button>
             </div>
           </form>
 
@@ -1623,12 +1684,12 @@ async function setMemberRole(userId: string, role: string) {
                   {{ locale === 'en' ? 'Archive option' : 'Архивировать вариант' }} «{{ optionArchiveDraft.label }}»
                 </label>
                 <ComboBox v-model="optionArchiveDraft.replacementId" :options="optionArchiveChoices" size="sm" />
-                <div style="display:flex;gap:6px;margin-top:4px">
-                  <button type="button" class="btn btn-primary btn-sm" @click="confirmArchiveFieldOption">
-                    {{ locale === 'en' ? 'Archive' : 'В архив' }}
-                  </button>
+                <div class="form-actions" style="margin-top:6px">
                   <button type="button" class="btn btn-sm" @click="optionArchiveDraft = null">
                     {{ t('common.cancel') }}
+                  </button>
+                  <button type="button" class="btn btn-primary btn-sm" @click="confirmArchiveFieldOption">
+                    {{ locale === 'en' ? 'Archive' : 'В архив' }}
                   </button>
                 </div>
               </div>
@@ -1708,7 +1769,8 @@ async function setMemberRole(userId: string, role: string) {
               </div>
             </template>
 
-            <div style="display:flex;gap:8px">
+            <div class="form-actions">
+              <button type="button" class="btn btn-sm" @click="cancelEditField">{{ t('common.cancel') }}</button>
               <button
                 type="submit"
                 class="btn btn-primary btn-sm"
@@ -1716,7 +1778,6 @@ async function setMemberRole(userId: string, role: string) {
               >
                 {{ t('common.save') }}
               </button>
-              <button type="button" class="btn btn-sm" @click="cancelEditField">{{ t('common.cancel') }}</button>
             </div>
           </form>
         </section>
@@ -1781,8 +1842,8 @@ async function setMemberRole(userId: string, role: string) {
                 </label>
                 <ComboBox v-model="archiveDraft.replacementId" :options="archiveChoices" size="sm" />
               </div>
-              <button type="submit" class="btn btn-primary btn-sm">{{ locale === 'en' ? 'Archive' : 'Перенести в архив' }}</button>
               <button type="button" class="btn btn-sm" @click="archiveDraft = null">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn btn-primary btn-sm">{{ locale === 'en' ? 'Archive' : 'Перенести в архив' }}</button>
             </div>
           </form>
         </section>
@@ -1829,9 +1890,9 @@ async function setMemberRole(userId: string, role: string) {
                   <input v-model="typeForm.color" type="color" class="wf-color-picker" aria-label="Цвет типа" />
                 </div>
               </div>
-              <div style="display:flex;gap:6px">
-                <button type="submit" class="btn btn-primary btn-sm">{{ t('common.create') }}</button>
+              <div class="form-actions">
                 <button type="button" class="btn btn-sm" @click="showAddTypeForm = false">{{ t('common.cancel') }}</button>
+                <button type="submit" class="btn btn-primary btn-sm">{{ t('common.create') }}</button>
               </div>
             </form>
 
@@ -1951,9 +2012,9 @@ async function setMemberRole(userId: string, role: string) {
                 </div>
               </div>
             </div>
-            <div style="display:flex;gap:8px;margin-top:10px">
-              <button type="submit" class="btn btn-primary btn-sm">{{ t('common.create') }}</button>
+            <div class="form-actions">
               <button type="button" class="btn btn-sm" @click="showAddStatusForm = false">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn btn-primary btn-sm">{{ t('common.create') }}</button>
             </div>
           </form>
 
@@ -1961,16 +2022,16 @@ async function setMemberRole(userId: string, role: string) {
             v-if="canAdmin && dictionaryEdit && dictionaryEdit.kind === 'statuses'"
             class="settings-inline-card"
             style="margin-bottom:14px"
-            @submit.prevent="saveDictionary"
+            @submit.prevent="saveDictionary(true)"
           >
             <div class="sec-head-line" style="margin-bottom:8px">
               <span class="sec-label">{{ locale === 'en' ? 'Edit status' : 'Редактирование статуса' }}</span>
-              <button type="button" class="btn btn-ghost btn-sm" @click="dictionaryEdit = null"><X :size="12" /></button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="saveDictionary(true)"><X :size="12" /></button>
             </div>
             <div class="form-grid">
               <div class="field-group">
                 <label class="field-label">{{ t('common.name') }} <span class="field-required">*</span></label>
-                <input v-model="dictionaryEdit.name" class="input input-sm" required maxlength="120" />
+                <input v-model="dictionaryEdit.name" class="input input-sm" required maxlength="120" @blur="saveDictionary(false)" />
               </div>
               <div class="field-group">
                 <label class="field-label">{{ locale === 'en' ? 'Category' : 'Категория' }}</label>
@@ -1978,7 +2039,7 @@ async function setMemberRole(userId: string, role: string) {
                   :model-value="dictionaryEdit.category || 'in_progress'"
                   :options="workflowCategories"
                   size="sm"
-                  @change="setDictionaryEditCategory"
+                  @change="(val) => { setDictionaryEditCategory(val); void saveDictionary(false); }"
                 />
               </div>
               <div class="field-group">
@@ -1991,15 +2052,14 @@ async function setMemberRole(userId: string, role: string) {
                     class="color-swatch"
                     :class="{ active: (dictionaryEdit.color || '').toLowerCase() === preset }"
                     :style="{ background: preset }"
-                    @click="dictionaryEdit.color = preset"
+                    @click="dictionaryEdit.color = preset; void saveDictionary(false)"
                   ></button>
-                  <input v-model="dictionaryEdit.color" type="color" class="wf-color-picker" aria-label="Цвет статуса" />
+                  <input v-model="dictionaryEdit.color" type="color" class="wf-color-picker" aria-label="Цвет статуса" @change="saveDictionary(false)" />
                 </div>
               </div>
             </div>
             <div style="display:flex;gap:8px;margin-top:10px">
-              <button type="submit" class="btn btn-primary btn-sm">{{ t('common.save') }}</button>
-              <button type="button" class="btn btn-sm" @click="dictionaryEdit = null">{{ t('common.cancel') }}</button>
+              <button type="button" class="btn btn-sm" @click="saveDictionary(true)">{{ locale === 'en' ? 'Done' : 'Готово' }}</button>
             </div>
           </form>
 
@@ -2106,10 +2166,10 @@ async function setMemberRole(userId: string, role: string) {
                 :disabled="prioritySaving"
                 style="flex:1;min-width:200px"
               />
+              <button type="button" class="btn btn-sm" @click="showAddPriorityForm = false">{{ t('common.cancel') }}</button>
               <button type="submit" class="btn btn-primary btn-sm" :disabled="prioritySaving || !priorityNameDraft.trim()">
                 {{ t('common.create') }}
               </button>
-              <button type="button" class="btn btn-sm" @click="showAddPriorityForm = false">{{ t('common.cancel') }}</button>
             </div>
           </form>
 
@@ -2117,16 +2177,15 @@ async function setMemberRole(userId: string, role: string) {
             v-if="canAdmin && dictionaryEdit && dictionaryEdit.kind === 'priorities'"
             class="settings-inline-card"
             style="margin-bottom:14px"
-            @submit.prevent="saveDictionary"
+            @submit.prevent="saveDictionary(true)"
           >
             <div class="sec-head-line" style="margin-bottom:8px">
               <span class="sec-label">{{ locale === 'en' ? 'Rename priority' : 'Переименовать приоритет' }}</span>
-              <button type="button" class="btn btn-ghost btn-sm" @click="dictionaryEdit = null"><X :size="12" /></button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="saveDictionary(true)"><X :size="12" /></button>
             </div>
             <div style="display:flex;gap:8px;align-items:center;max-width:480px">
-              <input v-model="dictionaryEdit.name" class="input input-sm" required maxlength="120" style="flex:1" />
-              <button type="submit" class="btn btn-primary btn-sm">{{ t('common.save') }}</button>
-              <button type="button" class="btn btn-sm" @click="dictionaryEdit = null">{{ t('common.cancel') }}</button>
+              <input v-model="dictionaryEdit.name" class="input input-sm" required maxlength="120" style="flex:1" @blur="saveDictionary(false)" />
+              <button type="button" class="btn btn-sm" @click="saveDictionary(true)">{{ locale === 'en' ? 'Done' : 'Готово' }}</button>
             </div>
           </form>
 
@@ -2267,11 +2326,11 @@ async function setMemberRole(userId: string, role: string) {
               <span class="mono">{{ project.key }}-1</span>
             </div>
 
-            <div style="display:flex;gap:8px;margin-top:10px">
+            <div class="form-actions">
+              <button type="button" class="btn btn-sm" @click="cancelLinkTypeForm">{{ t('common.cancel') }}</button>
               <button type="submit" class="btn btn-primary btn-sm" :disabled="linkTypeSaving">
                 {{ editingLinkTypeId ? t('common.save') : t('common.create') }}
               </button>
-              <button type="button" class="btn btn-sm" @click="cancelLinkTypeForm">{{ t('common.cancel') }}</button>
             </div>
           </form>
 
@@ -2497,7 +2556,7 @@ async function setMemberRole(userId: string, role: string) {
               </div>
             </div>
 
-            <div class="board-settings-actions">
+            <div class="form-actions">
               <button type="button" class="btn btn-sm" @click="createBoardOpen = false">{{ t('common.cancel') }}</button>
               <button type="submit" class="btn btn-primary btn-sm" :disabled="boardForm.groupBy === 'custom_field' && !boardForm.groupFieldId">{{ t('common.create') }}</button>
             </div>
@@ -2702,7 +2761,7 @@ async function setMemberRole(userId: string, role: string) {
                   {{ locale === 'en' ? 'Column order on board' : 'Порядок колонок на доске' }} ({{ editingBoard.columns.length }})
                 </span>
                 <span style="font-size:11px;color:var(--text-muted)">
-                  {{ locale === 'en' ? 'Drag handle or arrows save immediately' : 'Перетаскивание или стрелки сохраняют порядок сразу' }}
+                  {{ locale === 'en' ? 'Drag handle to reorder — saves immediately' : 'Перетаскивание сохраняет порядок сразу' }}
                 </span>
               </div>
               <div class="board-col-order-list">
@@ -2730,29 +2789,12 @@ async function setMemberRole(userId: string, role: string) {
                   <span v-if="col.isEmptyColumn" class="badge">
                     {{ locale === 'en' ? 'Empty bucket' : 'Пустое значение' }}
                   </span>
-                  <div style="display:flex;align-items:center;gap:4px">
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      style="padding:0 6px"
-                      :disabled="boardColBusy || colIdx === 0"
-                      :aria-label="locale === 'en' ? `Move column ${col.title} up` : `Переместить колонку «${col.title}» выше`"
-                      @click="moveEditingBoardColumn(col.id, -1)"
-                    >↑</button>
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      style="padding:0 6px"
-                      :disabled="boardColBusy || colIdx === editingBoard.columns.length - 1"
-                      :aria-label="locale === 'en' ? `Move column ${col.title} down` : `Переместить колонку «${col.title}» ниже`"
-                      @click="moveEditingBoardColumn(col.id, 1)"
-                    >↓</button>
-                  </div>
                 </div>
               </div>
             </div>
 
-            <div style="display:flex;align-items:center;gap:8px">
+            <div class="form-actions">
+              <button type="button" class="btn btn-sm" @click="cancelEditBoard">{{ t('common.cancel') }}</button>
               <button
                 type="submit"
                 class="btn btn-primary btn-sm"
@@ -2760,13 +2802,13 @@ async function setMemberRole(userId: string, role: string) {
               >
                 {{ t('common.save') }}
               </button>
-              <button type="button" class="btn btn-sm" @click="cancelEditBoard">{{ t('common.cancel') }}</button>
             </div>
           </form>
         </section>
       </template>
 
       <ProjectCanvasesSettings v-else-if="activeTab === 'canvases'" :key="project.id" :project-id="project.id" />
+      <ProjectIssueTemplatesSettings v-else-if="activeTab === 'templates'" :key="project.id" :project="project" :can-admin="canAdmin" />
 
       <!-- Access -->
       <template v-else>
@@ -2816,5 +2858,10 @@ async function setMemberRole(userId: string, role: string) {
     </div>
   </section>
 
-  <section v-else class="empty-state">{{ locale === 'en' ? 'Project unavailable or not found' : 'Проект недоступен или не найден' }}</section>
+  <ErrorStateCard
+    v-else
+    :code="404"
+    :title="locale === 'en' ? 'Project unavailable or not found' : 'Проект недоступен или не найден'"
+    :description="locale === 'en' ? 'The project does not exist or your account does not have access to it.' : 'Проект не существует либо у вашей учётной записи нет доступа к нему.'"
+  />
 </template>

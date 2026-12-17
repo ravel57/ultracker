@@ -66,7 +66,7 @@ async function submitSetup() {
         <div class="login-head">
           <div class="brand-row">
             <Terminal :size="16" class="brand-icon" />
-            <span class="brand-name">ULTracker</span>
+            <span class="brand-name">ULTasker</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px">
             <span class="badge mono">{{ store.needsSetup ? t('auth.titleSetup') : t('auth.titleLogin') }}</span>
@@ -155,7 +155,7 @@ async function submitSetup() {
             <span>{{ loading ? t('auth.submitting') : t('auth.submitLogin') }}</span>
           </button>
         </form>
-        <a v-if="!store.needsSetup && store.oidcEnabled" href="/oauth2/authorization/ultracker" class="btn" style="width:100%;margin-top:12px">
+        <a v-if="!store.needsSetup && store.oidcEnabled" href="/oauth2/authorization/ultasker" class="btn" style="width:100%;margin-top:12px">
           <ShieldCheck :size="14" />{{ locale === 'en' ? 'Sign in with Keycloak' : 'Войти через Keycloak' }}
         </a>
       </div>

@@ -2,7 +2,7 @@ import { ref } from 'vue';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-const STORAGE_KEY = 'ultracker_theme_mode_v1';
+const STORAGE_KEY = 'ultasker_theme_mode_v1';
 
 function readStoredMode(): ThemeMode {
   try {

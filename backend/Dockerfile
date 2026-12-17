@@ -15,8 +15,8 @@ RUN chmod +x ./gradlew && ./gradlew bootJar --no-daemon
 
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
-RUN addgroup -S ultracker && adduser -S ultracker -G ultracker
+RUN addgroup -S ultasker && adduser -S ultasker -G ultasker
 COPY --from=build /app/build/libs/*.jar app.jar
-USER ultracker
+USER ultasker
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

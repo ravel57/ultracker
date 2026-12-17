@@ -2,25 +2,33 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
+  Archive,
   CheckSquare,
   GripVertical,
   Kanban,
-  Plus,
   ListFilter,
+  Palette,
+  Plus,
   Settings,
   SlidersHorizontal,
+  Tag,
+  Trash2,
   X,
 } from 'lucide-vue-next';
 import ComboBox from '../components/ComboBox.vue';
 import CreateIssueModal from '../components/CreateIssueModal.vue';
+import ErrorStateCard from '../components/ErrorStateCard.vue';
 import RequiredIssueFields from '../components/RequiredIssueFields.vue';
+import { confirmDialog } from '../confirm';
 import { locale, t } from '../i18n';
 import { getEffectiveFieldValue } from '../utils/computedFields';
+import { CARD_COLOR_PRESETS } from '../utils/slug';
 import {
   canAdminProject,
   canEditProject,
   getColumnIssues,
   getProjectByRoute,
+  getProjectRole,
   projectPath,
   getUser,
   issuePath,
@@ -54,7 +62,7 @@ const emptyFilters = { q: '', priority: '', type: '', hideClosed: false };
 const filters = reactive({ ...emptyFilters });
 const filterKey = computed(() => {
   const user = store.state?.currentUser.id;
-  return user && board.value ? `ultracker.board-filters.${user}.${board.value.id}` : null;
+  return user && board.value ? `ultasker.board-filters.${user}.${board.value.id}` : null;
 });
 watch(filterKey, (key) => {
   let saved: Partial<typeof emptyFilters> = {};
@@ -81,10 +89,28 @@ const activeFilterCount = computed(
 );
 const selected = reactive(new Map<string, string>());
 const bulkTargetId = ref('');
+const bulkPriorityDraft = ref('');
+const bulkAssigneeDraft = ref('');
+const bulkPopover = ref<null | 'tags' | 'color'>(null);
+const bulkTagInput = ref('');
+const bulkDockEl = ref<HTMLElement | null>(null);
 const bulkBusy = ref(false);
 type MoveOutcome = { issueId: string; moved: boolean; error?: string | null; missingFields: MissingField[] };
-type MoveFailure = MoveOutcome & { fromColId: string; toColId: string };
+type MoveFailure = { issueId: string; fromColId: string; toColId: string; moved: boolean; error?: string | null; missingFields: MissingField[] };
 const bulkFailures = ref<MoveFailure[]>([]);
+
+const bulkPriorityOptions = computed(() =>
+  (project.value?.priorities || [])
+    .filter((p) => !p.archived)
+    .map((p) => ({ value: p.id, label: p.name }))
+);
+
+const bulkAssigneeOptions = computed(() => [
+  { value: '__unassigned', label: t('common.unassigned') },
+  ...(state.value.users || [])
+    .filter((user) => user.enabled && getProjectRole(user.id, projectId.value) !== null)
+    .map((user) => ({ value: user.id, label: user.name })),
+]);
 const columnIssues = computed(() => {
   const currentBoard = board.value;
   const currentProject = project.value;
@@ -105,27 +131,115 @@ const targetOptions = computed(() => (board.value?.columns || [])
   .map(({ id: value, title: label }) => ({ value, label }))
 );
 
-function dropPreview(column: BoardColumn): string {
-  if (!allowsDrop(column)) return locale.value === 'en' ? 'No unambiguous move action' : 'Перенос недоступен без однозначного действия';
-  if (board.value?.groupBy === 'custom_rules') {
-    return column.dropActions.map((action) => {
-      const field = project.value?.customFields.find((item) => item.id === action.field);
-      const systemLabels: Record<string, string> = {
-        statusId: t('common.status'), priorityId: t('common.priority'), typeId: t('common.type'),
-        assigneeId: t('common.assignee'), tags: t('common.tags'),
-      };
-      const value = typeof action.value === 'string'
-        ? field?.options.find((option) => option.id === action.value)?.label ||
-          project.value?.statuses.find((item) => item.id === action.value)?.name ||
-          project.value?.priorities.find((item) => item.id === action.value)?.name ||
-          project.value?.issueTypes.find((item) => item.id === action.value)?.name ||
-          getUser(action.value)?.name || action.value
-        : Array.isArray(action.value) ? action.value.map((id) => field?.options.find((option) => option.id === id)?.label || id).join(', ')
-          : action.value;
-      return `${field?.name || systemLabels[action.field] || action.field} → ${value ?? '—'}`;
-    }).join(' · ');
+const draggedIssue = computed(() =>
+  dragCard.value && !dragCard.value.bulk
+    ? state.value.issues.find((i) => i.id === dragCard.value!.issueId) || null
+    : null
+);
+
+function formatDropFieldLabel(field: string): string {
+  const systemLabels: Record<string, string> = {
+    statusId: t('common.status'),
+    priorityId: t('common.priority'),
+    typeId: t('common.type'),
+    assigneeId: t('common.assignee'),
+    tags: t('common.tags'),
+  };
+  return project.value?.customFields.find((f) => f.id === field)?.name || systemLabels[field] || field;
+}
+
+function formatDropValueLabel(field: string, value: unknown): string {
+  const proj = project.value;
+  if (value === null || value === undefined || value === '' || value === '__unassigned') {
+    return locale.value === 'en' ? 'Empty' : 'Пусто';
   }
-  return `${locale.value === 'en' ? 'Move to' : 'Перенести в'} «${column.title}»`;
+  const cf = proj?.customFields.find((f) => f.id === field);
+  if (Array.isArray(value)) {
+    return value.map((v) => cf?.options.find((o) => o.id === String(v))?.label || String(v)).join(', ');
+  }
+  const str = String(value);
+  if (field === 'statusId') return proj?.statuses.find((s) => s.id === str)?.name || str;
+  if (field === 'priorityId') return proj?.priorities.find((p) => p.id === str)?.name || str;
+  if (field === 'typeId') return proj?.issueTypes.find((tp) => tp.id === str)?.name || str;
+  if (field === 'assigneeId') return getUser(str)?.name || str;
+  if (cf) {
+    if (cf.type === 'single_select' || cf.type === 'multi_select') {
+      return cf.options.find((o) => o.id === str)?.label || str;
+    }
+    if (cf.type === 'user') return getUser(str)?.name || str;
+    if (cf.type === 'boolean') return str === 'true' ? (locale.value === 'en' ? 'Yes' : 'Да') : (locale.value === 'en' ? 'No' : 'Нет');
+  }
+  return str;
+}
+
+function evaluateDrop(column: BoardColumn): { allowed: boolean; text: string } {
+  const grouping = board.value?.groupBy;
+  if (!allowsDrop(column)) {
+    const reason =
+      grouping === 'regex'
+        ? (locale.value === 'en' ? 'Regex columns are read-only' : 'Колонки по regex не принимают перенос')
+        : grouping === 'custom_rules'
+          ? (locale.value === 'en' ? 'No unambiguous move action' : 'Перенос недоступен без однозначного действия')
+          : (locale.value === 'en' ? 'Computed field cannot be edited' : 'Вычисляемое поле нельзя изменить');
+    return { allowed: false, text: reason };
+  }
+  if (grouping === 'status') {
+    const targetName = project.value?.statuses.find((s) => s.id === column.value)?.name || column.title;
+    const iss = draggedIssue.value;
+    if (iss && project.value) {
+      const issueType = project.value.issueTypes.find((tp) => tp.id === iss.typeId);
+      const transition = issueType?.transitions.find(
+        (tr) => tr.fromStatusId === iss.statusId && tr.toStatusId === column.value
+      );
+      if (issueType && !transition) {
+        return {
+          allowed: false,
+          text: locale.value === 'en' ? 'Transition forbidden by workflow' : 'Переход запрещён workflow',
+        };
+      }
+      const extra = transition && transition.requiredFieldIds.length > 0
+        ? (locale.value === 'en' ? ' (+ required fields)' : ' (+ обязательные поля)')
+        : '';
+      return { allowed: true, text: `${formatDropFieldLabel('statusId')} → ${targetName}${extra}` };
+    }
+    return { allowed: true, text: `${formatDropFieldLabel('statusId')} → ${targetName}` };
+  }
+  if (grouping === 'priority') {
+    return { allowed: true, text: `${formatDropFieldLabel('priorityId')} → ${formatDropValueLabel('priorityId', column.value)}` };
+  }
+  if (grouping === 'assignee') {
+    return { allowed: true, text: `${formatDropFieldLabel('assigneeId')} → ${formatDropValueLabel('assigneeId', column.value)}` };
+  }
+  if (grouping === 'type') {
+    return { allowed: true, text: `${formatDropFieldLabel('typeId')} → ${formatDropValueLabel('typeId', column.value)}` };
+  }
+  if (grouping === 'tag') {
+    return {
+      allowed: true,
+      text: column.value
+        ? `${formatDropFieldLabel('tags')} → #${column.value}`
+        : (locale.value === 'en' ? 'Clear tag' : 'Снять тег'),
+    };
+  }
+  if (grouping === 'custom_field' && board.value?.groupFieldId) {
+    const fid = board.value.groupFieldId;
+    return { allowed: true, text: `${formatDropFieldLabel(fid)} → ${formatDropValueLabel(fid, column.value)}` };
+  }
+  if (grouping === 'custom_rules') {
+    return {
+      allowed: true,
+      text: column.dropActions.map((a) => `${formatDropFieldLabel(a.field)} → ${formatDropValueLabel(a.field, a.value)}`).join(' · '),
+    };
+  }
+  return { allowed: true, text: `${locale.value === 'en' ? 'Move to' : 'Перенести в'} «${column.title}»` };
+}
+
+function dropPreview(column: BoardColumn): string {
+  return evaluateDrop(column).text;
+}
+
+function canDropCardInto(column: BoardColumn): boolean {
+  return evaluateDrop(column).allowed;
 }
 
 // Drag state
@@ -230,14 +344,39 @@ function closePopoversOnOutsideClick(event: PointerEvent) {
   if (event.target instanceof Element && event.target.closest('.cb-menu')) return;
   if (!filtersPopover.value?.contains(event.target)) filtersPopoverOpen.value = false;
   if (!fieldsPopover.value?.contains(event.target)) fieldsPopoverOpen.value = false;
+  if (!bulkDockEl.value?.contains(event.target)) bulkPopover.value = null;
 }
 
-onMounted(() => document.addEventListener('pointerdown', closePopoversOnOutsideClick));
-onUnmounted(() => document.removeEventListener('pointerdown', closePopoversOnOutsideClick));
+function onBoardKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return;
+  if (createIssueOpen.value || wfModal.open) return;
+  if (bulkPopover.value) {
+    bulkPopover.value = null;
+    return;
+  }
+  const active = document.activeElement;
+  if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+  if (selected.size > 0) {
+    clearSelection();
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', closePopoversOnOutsideClick);
+  document.addEventListener('keydown', onBoardKeydown);
+});
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', closePopoversOnOutsideClick);
+  document.removeEventListener('keydown', onBoardKeydown);
+});
 
 function clearSelection() {
   selected.clear();
   bulkTargetId.value = '';
+  bulkPriorityDraft.value = '';
+  bulkAssigneeDraft.value = '';
+  bulkTagInput.value = '';
+  bulkPopover.value = null;
   bulkFailures.value = [];
 }
 
@@ -318,6 +457,147 @@ async function moveSelected(toColId: string) {
   }
 }
 
+type BulkActionPayload = {
+  action: 'set_priority' | 'set_assignee' | 'add_tags' | 'remove_tags' | 'set_card_color' | 'archive' | 'delete';
+  priorityId?: string | null;
+  assigneeId?: string | null;
+  tags?: string[];
+  cardColor?: string | null;
+};
+
+async function runBulkAction(payload: BulkActionPayload, successLabel: (count: number) => string, clearAfter = false) {
+  const pid = projectId.value;
+  if (!pid || !canEdit.value || !selected.size || bulkBusy.value) return;
+  const sourceColumns = new Map(selected);
+  const issueIds = [...sourceColumns.keys()];
+  bulkBusy.value = true;
+  bulkPopover.value = null;
+  try {
+    const result = await mutate<{
+      action: string;
+      updatedCount: number;
+      outcomes: Array<{ issueId: string; applied: boolean; error?: string | null; missingFields: MissingField[] }>;
+    }>(`/api/ui/projects/${pid}/issues/bulk`, 'POST', { issueIds, ...payload });
+    if (!result.ok || !result.data || projectId.value !== pid) return;
+    const failures: MoveFailure[] = [];
+    const appliedIds: string[] = [];
+    for (const outcome of result.data.outcomes) {
+      if (outcome.error) {
+        const fromColId = sourceColumns.get(outcome.issueId) || '';
+        failures.push({ issueId: outcome.issueId, fromColId, toColId: '', moved: false, error: outcome.error, missingFields: outcome.missingFields || [] });
+      } else {
+        if (outcome.applied) appliedIds.push(outcome.issueId);
+        if (clearAfter) selected.delete(outcome.issueId);
+      }
+    }
+    bulkFailures.value = failures;
+    if (result.data.updatedCount > 0) {
+      pushToast('success', successLabel(result.data.updatedCount));
+      if (payload.action !== 'delete' && payload.action !== 'archive') {
+        notifyFilteredIssues(appliedIds);
+      }
+    } else if (!failures.length) {
+      pushToast('info', locale.value === 'en' ? 'No changes needed for selected tasks' : 'Для выбранных задач изменений не потребовалось');
+    }
+  } finally {
+    bulkBusy.value = false;
+    bulkPriorityDraft.value = '';
+    bulkAssigneeDraft.value = '';
+  }
+}
+
+async function onBulkPriorityChange(priorityId: string) {
+  if (!priorityId) return;
+  await runBulkAction(
+    { action: 'set_priority', priorityId },
+    (n) => (locale.value === 'en' ? `Priority updated: ${n}` : `Приоритет обновлён: ${n}`)
+  );
+}
+
+async function onBulkAssigneeChange(val: string) {
+  if (!val) return;
+  const assigneeId = val === '__unassigned' ? null : val;
+  await runBulkAction(
+    { action: 'set_assignee', assigneeId },
+    (n) => (locale.value === 'en' ? `Assignee updated: ${n}` : `Исполнитель обновлён: ${n}`)
+  );
+}
+
+async function submitBulkTags(mode: 'add' | 'remove') {
+  const tags = bulkTagInput.value
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!tags.length) return;
+  const action = mode === 'add' ? 'add_tags' : 'remove_tags';
+  await runBulkAction(
+    { action, tags },
+    (n) =>
+      mode === 'add'
+        ? locale.value === 'en'
+          ? `Tags added: ${n}`
+          : `Теги добавлены: ${n}`
+        : locale.value === 'en'
+          ? `Tags removed: ${n}`
+          : `Теги удалены: ${n}`
+  );
+  bulkTagInput.value = '';
+}
+
+async function onBulkColorPick(color: string | null) {
+  await runBulkAction(
+    { action: 'set_card_color', cardColor: color },
+    (n) =>
+      color
+        ? locale.value === 'en'
+          ? `Card color updated: ${n}`
+          : `Цвет карточек обновлён: ${n}`
+        : locale.value === 'en'
+          ? `Card color cleared: ${n}`
+          : `Цвет карточек сброшен: ${n}`
+  );
+}
+
+async function onBulkArchive() {
+  const count = selected.size;
+  if (!count) return;
+  const ok = await confirmDialog({
+    title: locale.value === 'en' ? 'Archive selected tasks?' : 'Архивировать выбранные задачи?',
+    message:
+      locale.value === 'en'
+        ? `${count} selected task(s) will be moved to archive and hidden from the board.`
+        : `Выбранные задачи (${count} шт.) будут перенесены в архив и скрыты с доски.`,
+    confirmLabel: locale.value === 'en' ? 'Archive' : 'Архивировать',
+    danger: false,
+  });
+  if (!ok) return;
+  await runBulkAction(
+    { action: 'archive' },
+    (n) => (locale.value === 'en' ? `Archived tasks: ${n}` : `Архивировано задач: ${n}`),
+    true
+  );
+}
+
+async function onBulkDelete() {
+  const count = selected.size;
+  if (!count) return;
+  const ok = await confirmDialog({
+    title: locale.value === 'en' ? 'Delete selected tasks?' : 'Удалить выбранные задачи?',
+    message:
+      locale.value === 'en'
+        ? `Permanently delete ${count} selected task(s)? This action cannot be undone.`
+        : `Безвозвратно удалить выбранные задачи (${count} шт.)? Это действие нельзя отменить.`,
+    confirmLabel: locale.value === 'en' ? 'Delete' : 'Удалить',
+    danger: true,
+  });
+  if (!ok) return;
+  await runBulkAction(
+    { action: 'delete' },
+    (n) => (locale.value === 'en' ? `Deleted tasks: ${n}` : `Удалено задач: ${n}`),
+    true
+  );
+}
+
 function issueChecklistProgress(iss: { checklists?: Array<{ items: Array<{ done: boolean }> }> }) {
   const items = (iss.checklists || []).flatMap((list) => list.items || []);
   return { done: items.filter((item) => item.done).length, total: items.length };
@@ -325,6 +605,71 @@ function issueChecklistProgress(iss: { checklists?: Array<{ items: Array<{ done:
 
 function issueKey(issueId: string) {
   return state.value.issues.find((issue) => issue.id === issueId)?.key || 'Задача';
+}
+
+const dragBoardId = ref<string | null>(null);
+const overBoardId = ref<string | null>(null);
+const overBoardPlacement = ref<'before' | 'after'>('before');
+const boardReorderPending = ref(false);
+
+function onBoardTabDragStart(boardId: string, e: DragEvent) {
+  if (!canAdmin.value || projectBoards.value.length < 2 || boardReorderPending.value) {
+    e.preventDefault();
+    return;
+  }
+  dragCard.value = null;
+  dragColId.value = null;
+  dragBoardId.value = boardId;
+  e.dataTransfer?.setData('text/plain', boardId);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+}
+
+function onBoardTabDragOver(targetId: string, e: DragEvent) {
+  if (!dragBoardId.value || dragBoardId.value === targetId) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  const el = e.currentTarget as HTMLElement;
+  const rect = el.getBoundingClientRect();
+  overBoardId.value = targetId;
+  overBoardPlacement.value = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+}
+
+function onBoardTabDragLeave(targetId: string, e: DragEvent) {
+  const el = e.currentTarget as HTMLElement;
+  if (e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
+  if (overBoardId.value === targetId) overBoardId.value = null;
+}
+
+function onBoardTabDragEnd() {
+  dragBoardId.value = null;
+  overBoardId.value = null;
+}
+
+async function onBoardTabDrop(targetId: string, e: DragEvent) {
+  e.preventDefault();
+  const fromId = dragBoardId.value;
+  const placement = overBoardPlacement.value;
+  onBoardTabDragEnd();
+  if (!fromId || fromId === targetId || !projectId.value || !canAdmin.value || boardReorderPending.value) return;
+
+  const currentIds = projectBoards.value.map((b) => b.id);
+  const fromIdx = currentIds.indexOf(fromId);
+  if (fromIdx === -1) return;
+  const nextIds = currentIds.filter((id) => id !== fromId);
+  const targetIdx = nextIds.indexOf(targetId);
+  if (targetIdx === -1) return;
+  nextIds.splice(placement === 'before' ? targetIdx : targetIdx + 1, 0, fromId);
+  if (nextIds.every((id, idx) => id === currentIds[idx])) return;
+
+  boardReorderPending.value = true;
+  try {
+    await mutate(`/api/ui/projects/${projectId.value}/order`, 'PATCH', {
+      kind: 'BOARDS',
+      itemIds: nextIds,
+    });
+  } finally {
+    boardReorderPending.value = false;
+  }
 }
 
 function onCardDragStart(issueId: string, fromColId: string, e: DragEvent) {
@@ -369,7 +714,7 @@ function findCardPlacement(event: DragEvent, movingIssueId: string): CardPlaceme
 function onDragOverColumn(colId: string, event: DragEvent) {
   if (!dragCard.value && !dragColId.value) return;
   const target = board.value?.columns.find((column) => column.id === colId);
-  if (dragCard.value && dragCard.value.fromColId !== colId && target && !allowsDrop(target)) {
+  if (dragCard.value && dragCard.value.fromColId !== colId && target && !canDropCardInto(target)) {
     overColId.value = colId;
     cardPlacement.value = null;
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
@@ -547,7 +892,20 @@ function formatCustomField(fieldId: string, val: unknown): string {
             :key="b.id"
             :to="projectPath(project.id, `boards/${b.id}`)"
             class="strip-tab"
-            :class="{ active: b.id === board.id }"
+            :class="{
+              active: b.id === board.id,
+              'is-draggable': canAdmin && projectBoards.length > 1,
+              'is-dragging': dragBoardId === b.id,
+              'tab-drop-before': overBoardId === b.id && overBoardPlacement === 'before',
+              'tab-drop-after': overBoardId === b.id && overBoardPlacement === 'after',
+            }"
+            :draggable="canAdmin && projectBoards.length > 1"
+            :title="canAdmin && projectBoards.length > 1 ? (locale === 'en' ? 'Drag to reorder boards' : 'Перетащите для изменения порядка досок') : undefined"
+            @dragstart="onBoardTabDragStart(b.id, $event)"
+            @dragover="onBoardTabDragOver(b.id, $event)"
+            @dragleave="onBoardTabDragLeave(b.id, $event)"
+            @drop="onBoardTabDrop(b.id, $event)"
+            @dragend="onBoardTabDragEnd"
           >
             {{ b.name }}
           </RouterLink>
@@ -625,34 +983,6 @@ function formatCustomField(fieldId: string, val: unknown): string {
       </div>
     </header>
 
-    <div v-if="canEdit && selected.size" class="board-bulk-tools">
-      <span role="status">Выбрано: {{ selected.size }}</span>
-      <button type="button" class="btn btn-ghost btn-sm" :disabled="bulkBusy || !selected.size" @click="clearSelection">Снять выбор</button>
-      <div class="bulk-target">
-        <ComboBox
-          v-model="bulkTargetId"
-          :options="targetOptions"
-          :disabled="bulkBusy || !selected.size"
-          placeholder="Колонка назначения"
-          size="sm"
-        />
-      </div>
-      <button type="button" class="btn btn-primary btn-sm" :disabled="bulkBusy || !selected.size || !bulkTargetId" @click="moveSelected(bulkTargetId)">
-        {{ bulkBusy ? 'Перенос…' : 'Перенести' }}
-      </button>
-    </div>
-    <ul v-if="canEdit && bulkFailures.length" class="bulk-move-results" aria-label="Задачи, которые не удалось перенести">
-      <li v-for="failure in bulkFailures" :key="failure.issueId">
-        <span>{{ issueKey(failure.issueId) }} · {{ failure.error }}</span>
-        <button
-          v-if="failure.missingFields.length"
-          type="button" class="btn btn-sm"
-          :disabled="bulkBusy"
-          @click="openWorkflowFields(failure)"
-        >Заполнить поля</button>
-      </li>
-    </ul>
-
     <div class="board-viewport">
       <div class="columns-track">
         <div
@@ -660,7 +990,8 @@ function formatCustomField(fieldId: string, val: unknown): string {
           :key="col.id"
           class="board-col"
           :class="{
-            'drop-target': overColId === col.id && dragCard !== null,
+            'drop-target': overColId === col.id && dragCard !== null && (dragCard.fromColId === col.id || canDropCardInto(col)),
+            'drop-forbidden': dragCard !== null && dragCard.fromColId !== col.id && !canDropCardInto(col),
             'col-drop-target': overColId === col.id && dragColId !== null && dragColId !== col.id,
           }"
           @dragover="onDragOverColumn(col.id, $event)"
@@ -691,7 +1022,7 @@ function formatCustomField(fieldId: string, val: unknown): string {
           </div>
 
           <div v-if="dragCard && overColId === col.id && dragCard.fromColId !== col.id" class="drop-preview"
-            :class="{ blocked: !allowsDrop(col) }">{{ dropPreview(col) }}</div>
+            :class="{ blocked: !canDropCardInto(col) }">{{ dropPreview(col) }}</div>
           <div class="col-cards">
             <div
               v-for="iss in columnIssues.get(col.id)"
@@ -795,6 +1126,185 @@ function formatCustomField(fieldId: string, val: unknown): string {
     </div>
 
     <!-- Create Issue Modal -->
+    <div v-if="canEdit && (selected.size || bulkFailures.length)" ref="bulkDockEl" class="bulk-dock-wrap">
+      <div v-if="bulkFailures.length" class="bulk-move-results" role="alert" aria-label="Ошибки массовой операции">
+        <ul class="bulk-move-results-list">
+          <li v-for="failure in bulkFailures" :key="failure.issueId">
+            <span>{{ issueKey(failure.issueId) }} · {{ failure.error }}</span>
+            <button
+              v-if="failure.missingFields.length && failure.toColId"
+              type="button"
+              class="btn btn-sm"
+              :disabled="bulkBusy"
+              @click="openWorkflowFields(failure)"
+            >
+              Заполнить поля
+            </button>
+          </li>
+        </ul>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :title="t('common.close')"
+          :aria-label="t('common.close')"
+          @click="bulkFailures = []"
+        >
+          <X :size="12" />
+        </button>
+      </div>
+
+      <div v-if="selected.size" class="board-bulk-tools" role="toolbar" aria-label="Массовые действия над задачами">
+        <span class="bulk-count badge badge-accent mono" role="status">
+          {{ locale === 'en' ? `Selected: ${selected.size}` : `Выбрано: ${selected.size}` }}
+        </span>
+
+        <template v-if="targetOptions.length">
+          <span class="bulk-dock-divider" aria-hidden="true"></span>
+          <div class="bulk-target">
+            <ComboBox
+              v-model="bulkTargetId"
+              :options="targetOptions"
+              :disabled="bulkBusy"
+              :placeholder="locale === 'en' ? 'Target column…' : 'Колонка…'"
+              size="sm"
+            />
+          </div>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            :disabled="bulkBusy || !bulkTargetId"
+            @click="moveSelected(bulkTargetId)"
+          >
+            {{ bulkBusy ? (locale === 'en' ? 'Moving…' : 'Перенос…') : (locale === 'en' ? 'Move' : 'Перенести') }}
+          </button>
+        </template>
+
+        <span class="bulk-dock-divider" aria-hidden="true"></span>
+
+        <div class="bulk-field-select">
+          <ComboBox
+            :model-value="bulkPriorityDraft"
+            :options="bulkPriorityOptions"
+            :disabled="bulkBusy"
+            :placeholder="locale === 'en' ? 'Priority…' : 'Приоритет…'"
+            size="sm"
+            @change="onBulkPriorityChange"
+          />
+        </div>
+
+        <div class="bulk-field-select">
+          <ComboBox
+            :model-value="bulkAssigneeDraft"
+            :options="bulkAssigneeOptions"
+            :disabled="bulkBusy"
+            :placeholder="locale === 'en' ? 'Assignee…' : 'Исполнитель…'"
+            size="sm"
+            @change="onBulkAssigneeChange"
+          />
+        </div>
+
+        <div class="bulk-popover-anchor">
+          <button
+            type="button"
+            class="btn btn-sm"
+            :class="{ 'btn-active': bulkPopover === 'tags' }"
+            :disabled="bulkBusy"
+            :title="locale === 'en' ? 'Add or remove tags' : 'Добавить или убрать теги'"
+            @click="bulkPopover = bulkPopover === 'tags' ? null : 'tags'"
+          >
+            <Tag :size="12" />
+            <span>{{ locale === 'en' ? 'Tags' : 'Теги' }}</span>
+          </button>
+          <div v-if="bulkPopover === 'tags'" class="bulk-popover bulk-tags-popover">
+            <input
+              v-model="bulkTagInput"
+              class="input input-sm"
+              :placeholder="locale === 'en' ? 'tag1, tag2…' : 'тег1, тег2…'"
+              @keydown.enter.prevent="submitBulkTags('add')"
+            />
+            <div class="bulk-popover-actions">
+              <button type="button" class="btn btn-primary btn-sm" :disabled="!bulkTagInput.trim() || bulkBusy" @click="submitBulkTags('add')">
+                {{ locale === 'en' ? 'Add' : 'Добавить' }}
+              </button>
+              <button type="button" class="btn btn-sm" :disabled="!bulkTagInput.trim() || bulkBusy" @click="submitBulkTags('remove')">
+                {{ locale === 'en' ? 'Remove' : 'Убрать' }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bulk-popover-anchor">
+          <button
+            type="button"
+            class="btn btn-sm"
+            :class="{ 'btn-active': bulkPopover === 'color' }"
+            :disabled="bulkBusy"
+            :title="locale === 'en' ? 'Card color' : 'Цвет карточки'"
+            @click="bulkPopover = bulkPopover === 'color' ? null : 'color'"
+          >
+            <Palette :size="12" />
+            <span>{{ locale === 'en' ? 'Color' : 'Цвет' }}</span>
+          </button>
+          <div v-if="bulkPopover === 'color'" class="bulk-popover bulk-color-popover">
+            <div class="color-swatches">
+              <button
+                type="button"
+                class="color-swatch color-swatch-none"
+                :title="locale === 'en' ? 'Clear color' : 'Сбросить цвет'"
+                @click="onBulkColorPick(null)"
+              >
+                ×
+              </button>
+              <button
+                v-for="preset in CARD_COLOR_PRESETS"
+                :key="preset.value"
+                type="button"
+                class="color-swatch"
+                :style="{ background: preset.value }"
+                :title="locale === 'en' ? preset.labelEn : preset.labelRu"
+                @click="onBulkColorPick(preset.value)"
+              ></button>
+            </div>
+          </div>
+        </div>
+
+        <span class="bulk-dock-divider" aria-hidden="true"></span>
+
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="bulkBusy"
+          :title="locale === 'en' ? 'Archive selected' : 'Архивировать выбранные'"
+          :aria-label="locale === 'en' ? 'Archive selected' : 'Архивировать выбранные'"
+          @click="onBulkArchive"
+        >
+          <Archive :size="13" />
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-danger btn-sm"
+          :disabled="bulkBusy"
+          :title="locale === 'en' ? 'Delete selected' : 'Удалить выбранные'"
+          :aria-label="locale === 'en' ? 'Delete selected' : 'Удалить выбранные'"
+          @click="onBulkDelete"
+        >
+          <Trash2 :size="13" />
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="bulkBusy"
+          :title="locale === 'en' ? 'Clear selection (Esc)' : 'Снять выбор (Esc)'"
+          :aria-label="locale === 'en' ? 'Clear selection' : 'Снять выбор'"
+          @click="clearSelection"
+        >
+          <X :size="13" />
+        </button>
+      </div>
+    </div>
+
     <CreateIssueModal
       :open="createIssueOpen"
       :project-id="project.id"
@@ -813,6 +1323,11 @@ function formatCustomField(fieldId: string, val: unknown): string {
     </RouterLink>
   </section>
 
-  <section v-else class="empty-state">Доска недоступна или не найдена</section>
+  <ErrorStateCard
+    v-else
+    :code="404"
+    title="Доска недоступна или не найдена"
+    description="Проверьте адрес проекта или доски — возможно, она была удалена или у вас нет прав доступа."
+  />
 
 </template>

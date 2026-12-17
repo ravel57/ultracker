@@ -1,33 +1,56 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-vue-next';
+import { useRoute, useRouter } from 'vue-router';
+import { Bookmark, ChevronLeft, ChevronRight, Link2, Search, Trash2, X } from 'lucide-vue-next';
+import { apiRequest } from '../api';
 import ComboBox from '../components/ComboBox.vue';
 import CustomFieldInput from '../components/CustomFieldInput.vue';
 import { locale, t } from '../i18n';
-import { getProject, getProjectRole, getUser, issuePath, store, workspaceProjects } from '../store';
+import { getProject, getProjectRole, getUser, issuePath, pushToast, store, workspaceProjects } from '../store';
 import type { CustomFieldDef, Issue } from '../types';
 
+const route = useRoute();
 const router = useRouter();
 const state = computed(() => store.state!);
 
+interface SavedView {
+  id: string;
+  workspaceId: string;
+  name: string;
+  filters: Record<string, unknown>;
+  createdBy: string;
+  createdAt: string;
+}
+
+function queryStr(key: string): string {
+  const val = route.query[key];
+  return typeof val === 'string' ? val : '';
+}
+
 const filters = reactive({
-  q: '',
-  projectId: '',
-  statusId: '',
-  priorityId: '',
-  assigneeId: '',
-  archive: 'active',
-  typeId: '',
-  tag: '',
-  fieldId: '',
-  fieldOperator: 'eq',
+  q: queryStr('q'),
+  projectId: queryStr('projectId'),
+  statusId: queryStr('statusId'),
+  priorityId: queryStr('priorityId'),
+  assigneeId: queryStr('assigneeId'),
+  archive: queryStr('archive') || 'active',
+  typeId: queryStr('typeId'),
+  tag: queryStr('tag'),
+  fieldId: queryStr('fieldId'),
+  fieldOperator: queryStr('fieldOperator') || 'eq',
 });
+
+const savedViews = ref<SavedView[]>([]);
+const activeViewId = ref<string>(queryStr('view'));
+const savingViewOpen = ref(false);
+const savingViewName = ref('');
+const savingViewBusy = ref(false);
+let applyingView = false;
 
 const wsProjects = computed(() => workspaceProjects());
 const en = computed(() => locale.value === 'en');
 const scopedProjects = computed(() => wsProjects.value.filter((project) => !filters.projectId || project.id === filters.projectId));
-const fieldValue = ref<unknown>(null);
+const fieldValue = ref<unknown>(queryStr('fieldValue') || null);
 const fields = computed(() => {
   const unique = new Map<string, CustomFieldDef>();
   for (const project of scopedProjects.value) {
@@ -119,14 +142,146 @@ const filterValues = computed(() => {
     fieldValue: fieldValue.value == null ? '' : String(fieldValue.value),
   };
 });
-watch(() => filters.fieldId, () => { fieldValue.value = null; filters.fieldOperator = 'eq'; }, { flush: 'sync' });
+watch(() => filters.fieldId, () => {
+  if (applyingView) return;
+  fieldValue.value = null;
+  filters.fieldOperator = 'eq';
+}, { flush: 'sync' });
 watch(fields, (available) => {
   if (filters.fieldId && !available.some((field) => field.id === filters.fieldId)) filters.fieldId = '';
 });
-watch(() => filters.projectId, () => { filters.typeId = ''; filters.tag = ''; });
+watch(() => filters.projectId, () => {
+  if (applyingView) return;
+  filters.typeId = '';
+  filters.tag = '';
+});
 
-watch(workspaceId, () => { filters.projectId = ''; });
-watch(filterValues, () => { page.value = 0; });
+function currentFilterPayload(): Record<string, unknown> {
+  return {
+    q: filters.q,
+    projectId: filters.projectId,
+    statusId: filters.statusId,
+    priorityId: filters.priorityId,
+    assigneeId: filters.assigneeId,
+    archive: filters.archive,
+    typeId: filters.typeId,
+    tag: filters.tag,
+    fieldId: filters.fieldId,
+    fieldOperator: filters.fieldOperator,
+    fieldValue: fieldValue.value ?? null,
+  };
+}
+
+function applyFilterMap(raw: Record<string, unknown>, viewId = '') {
+  applyingView = true;
+  try {
+    filters.q = typeof raw.q === 'string' ? raw.q : '';
+    filters.projectId = typeof raw.projectId === 'string' ? raw.projectId : '';
+    filters.statusId = typeof raw.statusId === 'string' ? raw.statusId : '';
+    filters.priorityId = typeof raw.priorityId === 'string' ? raw.priorityId : '';
+    filters.assigneeId = typeof raw.assigneeId === 'string' ? raw.assigneeId : '';
+    filters.archive = typeof raw.archive === 'string' && raw.archive ? raw.archive : 'active';
+    filters.typeId = typeof raw.typeId === 'string' ? raw.typeId : '';
+    filters.tag = typeof raw.tag === 'string' ? raw.tag : '';
+    filters.fieldId = typeof raw.fieldId === 'string' ? raw.fieldId : '';
+    filters.fieldOperator = typeof raw.fieldOperator === 'string' && raw.fieldOperator ? raw.fieldOperator : 'eq';
+    fieldValue.value = raw.fieldValue ?? null;
+    activeViewId.value = viewId;
+  } finally {
+    applyingView = false;
+  }
+}
+
+async function loadSavedViews(wsId: string) {
+  const res = await apiRequest<SavedView[]>(`/api/ui/workspaces/${encodeURIComponent(wsId)}/saved-views`);
+  if (res.ok && Array.isArray(res.data)) {
+    savedViews.value = res.data;
+    if (activeViewId.value) {
+      const matched = res.data.find((v) => v.id === activeViewId.value);
+      if (matched) applyFilterMap(matched.filters, matched.id);
+    }
+  }
+}
+
+async function saveCurrentView() {
+  const wsId = workspaceId.value;
+  const name = savingViewName.value.trim();
+  if (!wsId || !name || savingViewBusy.value) return;
+  savingViewBusy.value = true;
+  try {
+    const res = await apiRequest<SavedView>(`/api/ui/workspaces/${encodeURIComponent(wsId)}/saved-views`, {
+      method: 'POST',
+      body: { name, filters: currentFilterPayload() },
+    });
+    if (res.ok && res.data) {
+      savedViews.value = [res.data, ...savedViews.value];
+      activeViewId.value = res.data.id;
+      savingViewName.value = '';
+      savingViewOpen.value = false;
+      pushToast('success', en.value ? 'View saved' : 'Представление сохранено');
+    } else {
+      pushToast('error', res.error || (en.value ? 'Failed to save view' : 'Не удалось сохранить представление'));
+    }
+  } finally {
+    savingViewBusy.value = false;
+  }
+}
+
+async function deleteSavedView(view: SavedView) {
+  const wsId = workspaceId.value;
+  if (!wsId) return;
+  const res = await apiRequest(`/api/ui/workspaces/${encodeURIComponent(wsId)}/saved-views/${encodeURIComponent(view.id)}`, {
+    method: 'DELETE',
+  });
+  if (res.ok) {
+    savedViews.value = savedViews.value.filter((v) => v.id !== view.id);
+    if (activeViewId.value === view.id) activeViewId.value = '';
+    pushToast('success', en.value ? 'View deleted' : 'Представление удалено');
+  } else {
+    pushToast('error', res.error || (en.value ? 'Failed to delete view' : 'Не удалось удалить представление'));
+  }
+}
+
+async function copyShareLink() {
+  try {
+    await navigator.clipboard.writeText(window.location.href);
+    pushToast('success', en.value ? 'Filter link copied' : 'Ссылка на фильтры скопирована');
+  } catch {
+    pushToast('info', window.location.href);
+  }
+}
+
+function resetFilters() {
+  applyFilterMap({}, '');
+}
+
+watch(workspaceId, (wsId, prev) => {
+  if (prev && wsId !== prev) {
+    filters.projectId = '';
+    activeViewId.value = '';
+  }
+  if (wsId) void loadSavedViews(wsId);
+}, { immediate: true });
+
+watch([filterValues, activeViewId], () => {
+  page.value = 0;
+  const nextQuery: Record<string, string> = {};
+  if (activeViewId.value) nextQuery.view = activeViewId.value;
+  if (filters.q.trim()) nextQuery.q = filters.q.trim();
+  if (filters.projectId) nextQuery.projectId = filters.projectId;
+  if (filters.statusId) nextQuery.statusId = filters.statusId;
+  if (filters.priorityId) nextQuery.priorityId = filters.priorityId;
+  if (filters.assigneeId) nextQuery.assigneeId = filters.assigneeId;
+  if (filters.archive && filters.archive !== 'active') nextQuery.archive = filters.archive;
+  if (filters.typeId) nextQuery.typeId = filters.typeId;
+  if (filters.tag) nextQuery.tag = filters.tag;
+  if (filters.fieldId) nextQuery.fieldId = filters.fieldId;
+  if (filters.fieldId && filters.fieldOperator !== 'eq') nextQuery.fieldOperator = filters.fieldOperator;
+  if (filters.fieldId && fieldValue.value != null && String(fieldValue.value) !== '') {
+    nextQuery.fieldValue = String(fieldValue.value);
+  }
+  void router.replace({ query: nextQuery });
+});
 
 watch([workspaceId, filterValues, page, () => store.state], ([workspace, values, pageNumber], _, onCleanup) => {
   results.value = [];
@@ -184,7 +339,60 @@ function priorityName(projectId: string, prioId: string) {
         <span class="view-title">{{ t('search.title') }}</span>
         <span v-if="!loading && !failed" class="badge mono">{{ total }}</span>
       </div>
+      <div class="topbar-right">
+        <button type="button" class="btn btn-sm" @click="savingViewOpen = !savingViewOpen">
+          <Bookmark :size="12" />
+          <span>{{ en ? 'Save view' : 'Сохранить вид' }}</span>
+        </button>
+        <button type="button" class="btn btn-sm" @click="copyShareLink">
+          <Link2 :size="12" />
+          <span>{{ en ? 'Share link' : 'Ссылка' }}</span>
+        </button>
+      </div>
     </header>
+
+    <div v-if="savedViews.length || savingViewOpen" class="saved-views-bar">
+      <form v-if="savingViewOpen" class="saved-view-form" @submit.prevent="saveCurrentView">
+        <input
+          v-model="savingViewName"
+          class="input input-sm"
+          style="width:220px"
+          :placeholder="en ? 'Saved view name...' : 'Название представления...'"
+          required
+        />
+        <button type="submit" class="btn btn-primary btn-sm" :disabled="savingViewBusy || !savingViewName.trim()">
+          {{ t('common.save') }}
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="savingViewOpen = false">
+          <X :size="12" />
+        </button>
+      </form>
+      <div v-if="savedViews.length" class="saved-views-chips">
+        <span
+          v-for="v in savedViews"
+          :key="v.id"
+          class="saved-view-chip"
+          :class="{ active: activeViewId === v.id }"
+        >
+          <button type="button" class="saved-view-btn" @click="applyFilterMap(v.filters, v.id)">
+            <Bookmark :size="11" />
+            <span>{{ v.name }}</span>
+          </button>
+          <button
+            v-if="v.createdBy === state.currentUser.id || state.canAdminWorkspace"
+            type="button"
+            class="saved-view-del"
+            :title="en ? 'Delete view' : 'Удалить представление'"
+            @click="deleteSavedView(v)"
+          >
+            <Trash2 :size="10" />
+          </button>
+        </span>
+        <button v-if="activeViewId" type="button" class="btn btn-ghost btn-sm" @click="resetFilters">
+          {{ en ? 'Reset' : 'Сбросить' }}
+        </button>
+      </div>
+    </div>
 
     <div class="filter-strip">
       <div class="search-row">
@@ -270,6 +478,62 @@ function priorityName(projectId: string, prioId: string) {
 </template>
 
 <style scoped>
+.saved-views-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+}
+.saved-view-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.saved-views-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.saved-view-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+.saved-view-chip.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-panel));
+}
+.saved-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.saved-view-del {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 6px;
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.saved-view-del:hover {
+  color: var(--danger);
+}
 .search-pagination {
   display: flex;
   align-items: center;

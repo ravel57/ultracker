@@ -16,6 +16,7 @@ import {
 import { sendKeepaliveJson } from '../api';
 import ComboBox from '../components/ComboBox.vue';
 import CreateIssueModal from '../components/CreateIssueModal.vue';
+import ErrorStateCard from '../components/ErrorStateCard.vue';
 import { t } from '../i18n';
 import { canEditProject, getProjectByRoute, issuePath, mutate, projectPath, store } from '../store';
 import { registerActiveFieldFlusher } from '../utils/flushEdits';
@@ -167,8 +168,16 @@ const viewportGridStyle = computed(() => {
   };
 });
 
-// Node dragging & resizing
-let draggingNode: { node: CanvasNode; startX: number; startY: number; origX: number; origY: number } | null = null;
+// Node selection, dragging & resizing (ULT-28)
+const selectedNodeIds = ref<Set<string>>(new Set());
+const marqueeBox = ref<{ x: number; y: number; w: number; h: number } | null>(null);
+let marqueeOrigin: { x: number; y: number } | null = null;
+let draggingNodes: {
+  startX: number;
+  startY: number;
+  moved: boolean;
+  items: Array<{ node: CanvasNode; origX: number; origY: number }>;
+} | null = null;
 let resizingNode: {
   node: CanvasNode;
   startX: number;
@@ -180,35 +189,69 @@ let resizingNode: {
 } | null = null;
 let panning: { startX: number; startY: number; origX: number; origY: number } | null = null;
 
+function clearNodeSelection() {
+  if (selectedNodeIds.value.size > 0) selectedNodeIds.value = new Set();
+}
+
 function onViewportMouseDown(e: MouseEvent) {
   if ((e.target as HTMLElement).closest('.cv-node, .canvas-zoom-bar, .edge-inspector')) return;
+  if (e.shiftKey && canEdit.value) {
+    e.preventDefault();
+    const pt = clientToStage(e.clientX, e.clientY);
+    marqueeOrigin = pt;
+    marqueeBox.value = { x: pt.x, y: pt.y, w: 0, h: 0 };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return;
+  }
+  clearNodeSelection();
   panning = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
 }
 
 function onViewportWheel(e: WheelEvent) {
-  const vp = e.currentTarget as HTMLElement;
-  if (e.ctrlKey || e.metaKey) {
-    const rect = vp.getBoundingClientRect();
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.08 : 0.92;
-    const nextZoom = Math.min(2.0, Math.max(0.4, +(zoom.value * factor).toFixed(3)));
-    const scaleRatio = nextZoom / zoom.value;
-    pan.x = Math.round(cx - (cx - pan.x) * scaleRatio);
-    pan.y = Math.round(cy - (cy - pan.y) * scaleRatio);
-    zoom.value = nextZoom;
-  } else {
-    pan.x = Math.round(pan.x - e.deltaX);
-    pan.y = Math.round(pan.y - e.deltaY);
+  const target = e.target as HTMLElement | null;
+  const textarea = target?.closest('textarea');
+  if (textarea && textarea.scrollHeight > textarea.clientHeight && !e.ctrlKey && !e.metaKey) {
+    return;
   }
+  e.preventDefault();
+  const vp = e.currentTarget as HTMLElement;
+  const rect = vp.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const cy = e.clientY - rect.top;
+  const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+  if (delta === 0) return;
+  const factor = delta < 0 ? 1.08 : 0.92;
+  const nextZoom = Math.min(2.0, Math.max(0.4, +(zoom.value * factor).toFixed(3)));
+  const scaleRatio = nextZoom / zoom.value;
+  pan.x = Math.round(cx - (cx - pan.x) * scaleRatio);
+  pan.y = Math.round(cy - (cy - pan.y) * scaleRatio);
+  zoom.value = nextZoom;
 }
 
 function startNodeDrag(node: CanvasNode, e: MouseEvent) {
   if (!canEdit.value || connectingDrag.value) return;
   e.stopPropagation();
-  draggingNode = { node, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y };
+  if (e.shiftKey || e.metaKey || e.ctrlKey) {
+    const next = new Set(selectedNodeIds.value);
+    if (next.has(node.id)) next.delete(node.id);
+    else next.add(node.id);
+    selectedNodeIds.value = next;
+    return;
+  }
+  if (!selectedNodeIds.value.has(node.id)) {
+    selectedNodeIds.value = new Set([node.id]);
+  }
+  const nodesToMove = (canvas.value?.nodes || []).filter((n) => selectedNodeIds.value.has(n.id));
+  const list = nodesToMove.length ? nodesToMove : [node];
+  draggingNodes = {
+    startX: e.clientX,
+    startY: e.clientY,
+    moved: false,
+    items: list.map((n) => ({ node: n, origX: n.x, origY: n.y })),
+  };
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
 }
@@ -234,7 +277,21 @@ function startNodeResize(node: CanvasNode, e: MouseEvent) {
 }
 
 function onMouseMove(e: MouseEvent) {
-  if (panning) {
+  if (marqueeOrigin) {
+    const pt = clientToStage(e.clientX, e.clientY);
+    const x = Math.min(marqueeOrigin.x, pt.x);
+    const y = Math.min(marqueeOrigin.y, pt.y);
+    const w = Math.abs(pt.x - marqueeOrigin.x);
+    const h = Math.abs(pt.y - marqueeOrigin.y);
+    marqueeBox.value = { x, y, w, h };
+    const selected = new Set<string>();
+    for (const n of canvas.value?.nodes || []) {
+      const dims = nodeDimensions(n);
+      const intersects = n.x < x + w && n.x + dims.w > x && n.y < y + h && n.y + dims.h > y;
+      if (intersects) selected.add(n.id);
+    }
+    selectedNodeIds.value = selected;
+  } else if (panning) {
     pan.x = panning.origX + (e.clientX - panning.startX);
     pan.y = panning.origY + (e.clientY - panning.startY);
   } else if (resizingNode) {
@@ -246,16 +303,24 @@ function onMouseMove(e: MouseEvent) {
       resizingNode.minH,
       Math.round(resizingNode.origH + (e.clientY - resizingNode.startY) / zoom.value)
     );
-  } else if (draggingNode) {
-    draggingNode.node.x = Math.round(draggingNode.origX + (e.clientX - draggingNode.startX) / zoom.value);
-    draggingNode.node.y = Math.round(draggingNode.origY + (e.clientY - draggingNode.startY) / zoom.value);
+  } else if (draggingNodes) {
+    const dx = Math.round((e.clientX - draggingNodes.startX) / zoom.value);
+    const dy = Math.round((e.clientY - draggingNodes.startY) / zoom.value);
+    if (dx !== 0 || dy !== 0) draggingNodes.moved = true;
+    for (const item of draggingNodes.items) {
+      item.node.x = item.origX + dx;
+      item.node.y = item.origY + dy;
+    }
   }
 }
 
 async function onMouseUp() {
   window.removeEventListener('mousemove', onMouseMove);
   window.removeEventListener('mouseup', onMouseUp);
-  if (resizingNode && canvas.value) {
+  if (marqueeOrigin) {
+    marqueeOrigin = null;
+    marqueeBox.value = null;
+  } else if (resizingNode && canvas.value) {
     const { node } = resizingNode;
     resizingNode = null;
     const res = await mutate(
@@ -264,15 +329,34 @@ async function onMouseUp() {
       { width: node.width, height: node.height, expectedVersion: node.version }
     );
     if (res.status === 409) conflictMsg.value = res.error || 'Конфликт версий холста.';
-  } else if (draggingNode && canvas.value) {
-    const { node } = draggingNode;
-    draggingNode = null;
-    const res = await mutate(
-      `/api/ui/canvases/${canvas.value.id}/nodes/${node.id}`,
-      'PATCH',
-      { x: node.x, y: node.y, expectedVersion: node.version }
-    );
-    if (res.status === 409) conflictMsg.value = res.error || 'Конфликт версий холста.';
+  } else if (draggingNodes && canvas.value) {
+    const { items, moved } = draggingNodes;
+    draggingNodes = null;
+    if (moved) {
+      if (items.length === 1) {
+        const { node } = items[0];
+        const res = await mutate(
+          `/api/ui/canvases/${canvas.value.id}/nodes/${node.id}`,
+          'PATCH',
+          { x: node.x, y: node.y, expectedVersion: node.version }
+        );
+        if (res.status === 409) conflictMsg.value = res.error || 'Конфликт версий холста.';
+      } else {
+        const res = await mutate(
+          `/api/ui/canvases/${canvas.value.id}/nodes/batch-move`,
+          'POST',
+          {
+            moves: items.map(({ node }) => ({
+              nodeId: node.id,
+              x: node.x,
+              y: node.y,
+              expectedVersion: node.version,
+            })),
+          }
+        );
+        if (res.status === 409) conflictMsg.value = res.error || 'Конфликт версий холста.';
+      }
+    }
   }
   panning = null;
 }
@@ -481,12 +565,71 @@ onUnmounted(() => {
   window.removeEventListener('mouseup', onConnectDragEnd);
 });
 
-async function addNode(kind: 'sticky' | 'section' | 'task', issueId?: string) {
+const paletteDragKind = ref<'sticky' | 'section' | null>(null);
+const paletteDropPreview = ref<{ kind: 'sticky' | 'section'; x: number; y: number; w: number; h: number } | null>(null);
+
+function paletteNodeSize(kind: 'sticky' | 'section') {
+  return kind === 'section' ? { w: 340, h: 240 } : { w: 214, h: 124 };
+}
+
+function onPaletteDragStart(kind: 'sticky' | 'section', e: DragEvent) {
+  if (!canEdit.value) {
+    e.preventDefault();
+    return;
+  }
+  paletteDragKind.value = kind;
+  e.dataTransfer?.setData('application/x-ultasker-canvas-node', kind);
+  e.dataTransfer?.setData('text/plain', kind);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+}
+
+function onPaletteDragEnd() {
+  paletteDragKind.value = null;
+  paletteDropPreview.value = null;
+}
+
+function onViewportDragOver(e: DragEvent) {
+  const kind = paletteDragKind.value;
+  if (!kind || !canEdit.value) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  const pt = clientToStage(e.clientX, e.clientY);
+  const { w, h } = paletteNodeSize(kind);
+  paletteDropPreview.value = {
+    kind,
+    x: Math.round(pt.x - w / 2),
+    y: Math.round(pt.y - h / 2),
+    w,
+    h,
+  };
+}
+
+function onViewportDragLeave(e: DragEvent) {
+  const vp = e.currentTarget as HTMLElement;
+  if (e.relatedTarget instanceof Node && vp.contains(e.relatedTarget)) return;
+  paletteDropPreview.value = null;
+}
+
+async function onViewportDrop(e: DragEvent) {
+  const kind = paletteDragKind.value;
+  if (!kind || !canEdit.value) return;
+  e.preventDefault();
+  const pt = clientToStage(e.clientX, e.clientY);
+  const { w, h } = paletteNodeSize(kind);
+  const coords = {
+    x: Math.round(pt.x - w / 2),
+    y: Math.round(pt.y - h / 2),
+  };
+  onPaletteDragEnd();
+  await addNode(kind, undefined, coords);
+}
+
+async function addNode(kind: 'sticky' | 'section' | 'task', issueId?: string, coords?: { x: number; y: number }) {
   if (!canvas.value) return;
   await mutate(`/api/ui/canvases/${canvas.value.id}/nodes`, 'POST', {
     kind,
-    x: Math.round((-pan.x + 140) / zoom.value),
-    y: Math.round((-pan.y + 120) / zoom.value),
+    x: coords ? coords.x : Math.round((-pan.x + 140) / zoom.value),
+    y: coords ? coords.y : Math.round((-pan.y + 120) / zoom.value),
     issueId: issueId || null,
   });
 }
@@ -649,14 +792,34 @@ async function saveTaskTitle() {
           </RouterLink>
         </div>
         <span v-if="connectingDrag" class="badge badge-accent">Подведите стрелку к кружку другого элемента и отпустите</span>
+        <span v-else-if="selectedNodeIds.size > 1" class="badge badge-accent" style="display:inline-flex;align-items:center;gap:6px">
+          <span>Выбрано: {{ selectedNodeIds.size }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" style="height:16px;padding:0 4px" @click="clearNodeSelection">×</button>
+        </span>
       </div>
 
       <div v-if="canEdit" class="topbar-right">
-        <button type="button" class="btn btn-sm" @click="addNode('sticky')">
+        <button
+          type="button"
+          class="btn btn-sm cv-palette-btn"
+          draggable="true"
+          title="Кликните или перетащите на холст"
+          @click="addNode('sticky')"
+          @dragstart="onPaletteDragStart('sticky', $event)"
+          @dragend="onPaletteDragEnd"
+        >
           <StickyNote :size="12" />
           <span>Заметка</span>
         </button>
-        <button type="button" class="btn btn-sm" @click="addNode('section')">
+        <button
+          type="button"
+          class="btn btn-sm cv-palette-btn"
+          draggable="true"
+          title="Кликните или перетащите на холст"
+          @click="addNode('section')"
+          @dragstart="onPaletteDragStart('section', $event)"
+          @dragend="onPaletteDragEnd"
+        >
           <LayoutGrid :size="12" />
           <span>Секция</span>
         </button>
@@ -682,12 +845,38 @@ async function saveTaskTitle() {
       :class="{ 'is-connecting': connectingDrag !== null }"
       :style="viewportGridStyle"
       @mousedown="onViewportMouseDown"
-      @wheel.prevent="onViewportWheel"
+      @wheel="onViewportWheel"
+      @dragover="onViewportDragOver"
+      @dragleave="onViewportDragLeave"
+      @drop="onViewportDrop"
     >
       <div
         class="canvas-stage"
         :style="{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }"
       >
+        <div
+          v-if="marqueeBox"
+          class="cv-marquee-box"
+          :style="{
+            left: marqueeBox.x + 'px',
+            top: marqueeBox.y + 'px',
+            width: marqueeBox.w + 'px',
+            height: marqueeBox.h + 'px',
+          }"
+        ></div>
+        <div
+          v-if="paletteDropPreview"
+          class="cv-drop-preview"
+          :class="paletteDropPreview.kind === 'section' ? 'cv-drop-preview-section' : 'cv-drop-preview-sticky'"
+          :style="{
+            left: paletteDropPreview.x + 'px',
+            top: paletteDropPreview.y + 'px',
+            width: paletteDropPreview.w + 'px',
+            height: paletteDropPreview.h + 'px',
+          }"
+        >
+          <span class="mono">{{ paletteDropPreview.kind === 'section' ? 'СЕКЦИЯ' : 'ЗАМЕТКА' }}</span>
+        </div>
         <!-- SVG Edges -->
         <svg class="canvas-edges-svg">
           <defs>
@@ -752,6 +941,7 @@ async function saveTaskTitle() {
             :ref="(el) => setNodeEl(node.id, el)"
             class="cv-node cv-section"
             :class="{
+              'cv-node-selected': selectedNodeIds.has(node.id),
               'connect-source': connectingDrag?.sourceId === node.id,
               'connect-target': connectingDrag?.snappedTarget?.nodeId === node.id,
             }"
@@ -808,6 +998,7 @@ async function saveTaskTitle() {
             :ref="(el) => setNodeEl(node.id, el)"
             class="cv-node cv-task"
             :class="{
+              'cv-node-selected': selectedNodeIds.has(node.id),
               'connect-source': connectingDrag?.sourceId === node.id,
               'connect-target': connectingDrag?.snappedTarget?.nodeId === node.id,
             }"
@@ -867,16 +1058,13 @@ async function saveTaskTitle() {
                   aria-label="Название задачи"
                   required
                   :readonly="taskRename.saving"
+                  @blur="saveTaskTitle"
                 />
-                <button
-                  type="submit" class="btn btn-primary btn-sm"
-                  title="Сохранить название" aria-label="Сохранить название"
-                  :disabled="taskRename.saving || !taskRename.title.trim()"
-                ><Check :size="12" /></button>
                 <button
                   type="button" class="btn btn-ghost btn-sm"
                   title="Отмена" aria-label="Отменить переименование"
                   :disabled="taskRename.saving"
+                  @mousedown.prevent
                   @click="cancelRenameTask"
                 ><X :size="12" /></button>
               </div>
@@ -909,6 +1097,7 @@ async function saveTaskTitle() {
             :ref="(el) => setNodeEl(node.id, el)"
             class="cv-node cv-sticky"
             :class="{
+              'cv-node-selected': selectedNodeIds.has(node.id),
               'connect-source': connectingDrag?.sourceId === node.id,
               'connect-target': connectingDrag?.snappedTarget?.nodeId === node.id,
             }"
@@ -986,11 +1175,19 @@ async function saveTaskTitle() {
         </div>
         <div class="field-group">
           <label class="field-label">Подпись</label>
-          <input v-model="edgeLabelDraft" class="input input-sm" :disabled="!canEdit" />
+          <input
+            v-model="edgeLabelDraft"
+            class="input input-sm"
+            :disabled="!canEdit"
+            @blur="saveEdge"
+            @keydown.enter="($event.target as HTMLInputElement).blur()"
+          />
         </div>
-        <div v-if="canEdit" style="display:flex;gap:6px">
-          <button type="button" class="btn btn-primary btn-sm" style="flex:1" @click="saveEdge">Сохранить</button>
-          <button type="button" class="btn btn-danger btn-sm" @click="deleteEdge"><Trash2 :size="12" /></button>
+        <div v-if="canEdit" style="display:flex;gap:6px;justify-content:flex-end">
+          <button type="button" class="btn btn-danger btn-sm" @click="deleteEdge">
+            <Trash2 :size="12" />
+            <span>Удалить связь</span>
+          </button>
         </div>
         <div v-if="canEdit && !selectedEdge.linkedTrackerLinkId" class="edge-tracker-box">
           <label class="field-label">Зафиксировать в трекере</label>
@@ -1019,5 +1216,10 @@ async function saveTaskTitle() {
     </RouterLink>
   </section>
 
-  <section v-else class="empty-state">Холст недоступен или не найден</section>
+  <ErrorStateCard
+    v-else
+    :code="404"
+    title="Холст недоступен или не найден"
+    description="Проверьте ссылку на проект или холст — возможно, он был удалён или у вас нет прав доступа."
+  />
 </template>

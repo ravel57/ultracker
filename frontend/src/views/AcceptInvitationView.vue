@@ -74,7 +74,7 @@ onMounted(loadDetails);
         <div class="sec-head-line">
           <span class="sec-label" style="display:inline-flex;align-items:center;gap:6px">
             <Terminal :size="13" />
-            <span>ULTracker</span>
+            <span>ULTasker</span>
           </span>
           <span v-if="details" class="badge">{{ roleLabel(details.role) }}</span>
         </div>

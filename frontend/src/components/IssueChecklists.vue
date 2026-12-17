@@ -31,15 +31,27 @@ function edit() {
   if (!draft.value.length) draft.value.push({ title: '', items: [] });
 }
 
-async function save(checklists: Draft[], expectedUpdatedAt: string) {
+async function save(checklists: Draft[], expectedUpdatedAt: string, closeAfter = true) {
   if (busy.value) return;
   busy.value = true;
   try {
     const reply = await mutate(`/api/ui/issues/${props.issue.id}/checklists`, 'PUT', { checklists, expectedUpdatedAt });
-    if (reply.ok) draft.value = null;
+    if (reply.ok) {
+      version.value = props.issue.updatedAt;
+      if (closeAfter) draft.value = null;
+    }
   } finally {
     busy.value = false;
   }
+}
+
+async function autoSaveDraft(closeAfter = false) {
+  const cleaned = normalizedDraftToSave();
+  if (!cleaned) {
+    if (closeAfter) draft.value = null;
+    return;
+  }
+  await save(cleaned, version.value || props.issue.updatedAt, closeAfter);
 }
 
 async function toggle(listId: string, itemId: string) {
@@ -95,24 +107,23 @@ onUnmounted(unregisterFlusher);
       </button>
     </div>
 
-    <form v-if="draft" class="checklists" @submit.prevent="save(draft, version)">
+    <form v-if="draft" class="checklists" @submit.prevent="autoSaveDraft(true)">
       <fieldset :disabled="busy">
         <div v-for="(list, listIndex) in draft" :key="list.id || listIndex" class="checklist">
           <div class="checklist-row">
-            <input v-model="list.title" class="input" required maxlength="200" :placeholder="en ? 'Checklist name' : 'Название чек-листа'" :aria-label="en ? 'Checklist name' : 'Название чек-листа'">
-            <button type="button" class="btn btn-ghost btn-sm" :aria-label="en ? 'Delete checklist' : 'Удалить чек-лист'" @click="draft.splice(listIndex, 1)"><Trash2 :size="13" /></button>
+            <input v-model="list.title" class="input" required maxlength="200" :placeholder="en ? 'Checklist name' : 'Название чек-листа'" :aria-label="en ? 'Checklist name' : 'Название чек-листа'" @blur="autoSaveDraft(false)">
+            <button type="button" class="btn btn-ghost btn-sm" :aria-label="en ? 'Delete checklist' : 'Удалить чек-лист'" @click="draft.splice(listIndex, 1); void autoSaveDraft(false)"><Trash2 :size="13" /></button>
           </div>
           <div v-for="(item, itemIndex) in list.items" :key="item.id || itemIndex" class="checklist-row">
-            <input v-model="item.done" type="checkbox" :aria-label="en ? 'Done' : 'Выполнено'">
-            <input v-model="item.text" class="input" required maxlength="1000" :placeholder="en ? 'Item' : 'Пункт'" :aria-label="en ? 'Item' : 'Пункт'">
-            <button type="button" class="btn btn-ghost btn-sm" :aria-label="en ? 'Delete item' : 'Удалить пункт'" @click="list.items.splice(itemIndex, 1)"><Trash2 :size="13" /></button>
+            <input v-model="item.done" type="checkbox" :aria-label="en ? 'Done' : 'Выполнено'" @change="autoSaveDraft(false)">
+            <input v-model="item.text" class="input" required maxlength="1000" :placeholder="en ? 'Item' : 'Пункт'" :aria-label="en ? 'Item' : 'Пункт'" @blur="autoSaveDraft(false)">
+            <button type="button" class="btn btn-ghost btn-sm" :aria-label="en ? 'Delete item' : 'Удалить пункт'" @click="list.items.splice(itemIndex, 1); void autoSaveDraft(false)"><Trash2 :size="13" /></button>
           </div>
           <button type="button" class="btn btn-sm" @click="list.items.push({ text: '', done: false })"><Plus :size="12" />{{ en ? 'Add item' : 'Добавить пункт' }}</button>
         </div>
         <div class="checklist-row">
           <button type="button" class="btn btn-sm" @click="draft.push({ title: '', items: [] })"><Plus :size="12" />{{ en ? 'Add checklist' : 'Добавить чек-лист' }}</button>
-          <button type="submit" class="btn btn-primary btn-sm">{{ en ? 'Save' : 'Сохранить' }}</button>
-          <button type="button" class="btn btn-ghost btn-sm" @click="draft = null">{{ en ? 'Cancel' : 'Отмена' }}</button>
+          <button type="submit" class="btn btn-sm">{{ en ? 'Done' : 'Готово' }}</button>
         </div>
       </fieldset>
     </form>

@@ -1,8 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
-const origin = process.env.ULTRACKER_E2E_URL;
+const origin = process.env.ULTASKER_E2E_URL;
 if (!origin || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname)) {
-  throw new Error('ULTRACKER_E2E_URL must point to a fresh loopback-only ULTracker instance.');
+  throw new Error('ULTASKER_E2E_URL must point to a fresh loopback-only ULTasker instance.');
 }
 
 export default defineConfig({
@@ -10,7 +10,7 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: origin,
-    channel: process.env.ULTRACKER_E2E_BROWSER || undefined,
+    channel: process.env.ULTASKER_E2E_BROWSER || undefined,
     trace: 'retain-on-failure',
   },
 });

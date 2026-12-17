@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
-    <title>ULTracker</title>
+    <title>ULTasker</title>
     <script>
       (function () {
         try {
-          var mode = localStorage.getItem('ultracker_theme_mode_v1');
+          var mode = localStorage.getItem('ultasker_theme_mode_v1');
           if (mode !== 'light' && mode !== 'dark' && mode !== 'system') mode = 'system';
           document.documentElement.setAttribute('data-theme', mode);
           document.documentElement.style.colorScheme = mode === 'system' ? 'light dark' : mode;

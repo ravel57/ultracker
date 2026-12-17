@@ -1,8 +1,12 @@
 spring:
   application:
-    name: ultracker-backend
+    name: ultasker-backend
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/ultracker}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ultasker}
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:postgres}
   jpa:
@@ -23,12 +27,13 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          jwk-set-uri: ${OIDC_JWK_SET_URI:http://localhost:8180/realms/ultracker/protocol/openid-connect/certs}
-          issuer-uri: ${OIDC_ISSUER_URI:http://localhost:8180/realms/ultracker}
-          audiences: ${OIDC_AUDIENCES:ultracker-api,account}
+          jwk-set-uri: ${OIDC_JWK_SET_URI:http://localhost:8180/realms/ultasker/protocol/openid-connect/certs}
+          issuer-uri: ${OIDC_ISSUER_URI:http://localhost:8180/realms/ultasker}
+          audiences: ${OIDC_AUDIENCES:ultasker-api,account}
 
 server:
   port: ${SERVER_PORT:8080}
+  forward-headers-strategy: native
   servlet:
     session:
       cookie:
@@ -47,30 +52,30 @@ management:
         enabled: true
       show-details: when_authorized
 
-ultracker:
+ultasker:
   security:
-    dev-header-auth: ${ULTRACKER_DEV_HEADER_AUTH:false}
+    dev-header-auth: ${ULTASKER_DEV_HEADER_AUTH:${ULTRACKER_DEV_HEADER_AUTH:false}}
   jwt:
-    secret: ${ULTRACKER_JWT_SECRET:ultracker-local-dev-jwt-signing-secret-change-in-prod-2026}
+    secret: ${ULTASKER_JWT_SECRET:${ULTRACKER_JWT_SECRET:ultasker-local-dev-jwt-signing-secret-change-in-prod-2026}}
   web-oidc:
-    redirect-uri: ${ULTRACKER_WEB_OIDC_REDIRECT_URI:}
-    client-id: ${ULTRACKER_WEB_OIDC_CLIENT_ID:ultracker-web}
-    token-uri: ${ULTRACKER_WEB_OIDC_TOKEN_URI:}
-    subject-bindings: ${ULTRACKER_WEB_OIDC_SUBJECT_BINDINGS:}
+    redirect-uri: ${ULTASKER_WEB_OIDC_REDIRECT_URI:${ULTRACKER_WEB_OIDC_REDIRECT_URI:}}
+    client-id: ${ULTASKER_WEB_OIDC_CLIENT_ID:${ULTRACKER_WEB_OIDC_CLIENT_ID:ultasker-web}}
+    token-uri: ${ULTASKER_WEB_OIDC_TOKEN_URI:${ULTRACKER_WEB_OIDC_TOKEN_URI:}}
+    subject-bindings: ${ULTASKER_WEB_OIDC_SUBJECT_BINDINGS:${ULTRACKER_WEB_OIDC_SUBJECT_BINDINGS:}}
   mcp:
-    public-url: ${ULTRACKER_MCP_PUBLIC_URL:}
-    audience: ${ULTRACKER_MCP_AUDIENCE:${ULTRACKER_MCP_PUBLIC_URL:https://mcp.ultracker.local/streamable-http}}
-    oidc-issuer: ${ULTRACKER_MCP_OIDC_ISSUER:}
-    oidc-client-id: ${ULTRACKER_MCP_OIDC_CLIENT_ID:ultracker-mcp}
-    subject-bindings: ${ULTRACKER_MCP_OIDC_SUBJECT_BINDINGS:}
-    session-ttl: ${ULTRACKER_MCP_SESSION_TTL:PT30M}
+    public-url: ${ULTASKER_MCP_PUBLIC_URL:${ULTRACKER_MCP_PUBLIC_URL:}}
+    audience: ${ULTASKER_MCP_AUDIENCE:${ULTRACKER_MCP_AUDIENCE:${ULTASKER_MCP_PUBLIC_URL:${ULTRACKER_MCP_PUBLIC_URL:https://mcp.ultasker.local/streamable-http}}}}
+    oidc-issuer: ${ULTASKER_MCP_OIDC_ISSUER:${ULTRACKER_MCP_OIDC_ISSUER:}}
+    oidc-client-id: ${ULTASKER_MCP_OIDC_CLIENT_ID:${ULTRACKER_MCP_OIDC_CLIENT_ID:ultasker-mcp}}
+    subject-bindings: ${ULTASKER_MCP_OIDC_SUBJECT_BINDINGS:${ULTRACKER_MCP_OIDC_SUBJECT_BINDINGS:}}
+    session-ttl: ${ULTASKER_MCP_SESSION_TTL:${ULTRACKER_MCP_SESSION_TTL:PT30M}}
   cors:
-    allowed-origins: ${ULTRACKER_CORS_ORIGINS:http://localhost:5173,http://localhost:8088}
+    allowed-origins: ${ULTASKER_CORS_ORIGINS:${ULTRACKER_CORS_ORIGINS:http://localhost:5173,http://localhost:8088}}
 
 #logging:
 #  structured:
 #    format:
-#      console: ${ULTRACKER_LOG_FORMAT:}
+#      console: ${ULTASKER_LOG_FORMAT:}
 
 springdoc:
   api-docs:

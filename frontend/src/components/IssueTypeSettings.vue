@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { ArrowRight, Check, GitBranch, Plus, Trash2 } from 'lucide-vue-next';
+import { sendKeepaliveJson } from '../api';
 import ComboBox from './ComboBox.vue';
 import type { IssueTypeDef, Project, StatusDef, TransitionDef } from '../types';
 import { locale } from '../i18n';
 import { mutate } from '../store';
+import { registerActiveFieldFlusher } from '../utils/flushEdits';
 
 const props = defineProps<{
   project: Project;
@@ -35,6 +37,10 @@ const requiredOnCreate = ref<string[]>([]);
 const allowedChildTypeIds = ref<string[]>([]);
 const transitions = ref<TransitionDef[]>([]);
 const saving = ref(false);
+const savedIndicator = ref(false);
+let syncing = false;
+let autoSaveTimer: number | null = null;
+let saveQueued = false;
 
 type GraphPort = 'top' | 'right' | 'bottom' | 'left';
 const GRAPH_PORTS: GraphPort[] = ['top', 'right', 'bottom', 'left'];
@@ -71,30 +77,55 @@ const requirements = computed(() => [
   ),
 ]);
 
-function syncFromProp() {
-  name.value = props.type.name;
-  color.value = props.type.color || '#3b82f6';
-  initialStatusId.value = props.type.initialStatusId;
-  requiredOnCreate.value = [...(props.type.requiredOnCreate || [])];
-  allowedChildTypeIds.value = props.type.allowedChildTypeIds.filter((id) =>
-    props.project.issueTypes.some((t) => t.id === id)
-  );
-  transitions.value = props.type.transitions
-    .filter(
-      (rule) =>
-        sources.value.some((status) => status.value === rule.fromStatusId) &&
-        targets.value.some((status) => status.value === rule.toStatusId)
-    )
-    .map((rule) => ({ ...rule, requiredFieldIds: [...(rule.requiredFieldIds || [])] }));
-  graphDrag.value = null;
-  selectedTransitionKey.value = null;
-  pickNextNewTransitionPair();
+function syncFromProp(preserveSelection = false) {
+  syncing = true;
+  try {
+    const prevSelected = preserveSelection ? selectedTransitionKey.value : null;
+    name.value = props.type.name;
+    color.value = props.type.color || '#3b82f6';
+    initialStatusId.value = props.type.initialStatusId;
+    requiredOnCreate.value = [...(props.type.requiredOnCreate || [])];
+    allowedChildTypeIds.value = props.type.allowedChildTypeIds.filter((id) =>
+      props.project.issueTypes.some((t) => t.id === id)
+    );
+    transitions.value = props.type.transitions
+      .filter(
+        (rule) =>
+          sources.value.some((status) => status.value === rule.fromStatusId) &&
+          targets.value.some((status) => status.value === rule.toStatusId)
+      )
+      .map((rule) => ({ ...rule, requiredFieldIds: [...(rule.requiredFieldIds || [])] }));
+    graphDrag.value = null;
+    selectedTransitionKey.value =
+      prevSelected && transitions.value.some((r) => trKey(r.fromStatusId, r.toStatusId) === prevSelected)
+        ? prevSelected
+        : null;
+    pickNextNewTransitionPair();
+  } finally {
+    syncing = false;
+  }
 }
 
 watch(
-  () => [props.type.id, props.type.name, props.type.color, props.type.initialStatusId, props.type.transitions.length],
-  syncFromProp,
+  () => props.type.id,
+  () => {
+    if (autoSaveTimer !== null) {
+      window.clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    savedIndicator.value = false;
+    syncFromProp(false);
+  },
   { immediate: true }
+);
+
+watch(
+  () => [props.type.name, props.type.color, props.type.initialStatusId, props.type.transitions.length],
+  () => {
+    if (!saving.value && !isDirty.value) {
+      syncFromProp(true);
+    }
+  }
 );
 
 function trKey(fromId: string, toId: string) {
@@ -446,11 +477,6 @@ function isGraphPortSource(statusId: string, port: GraphPort) {
   return graphDrag.value?.fromId === statusId && graphDrag.value?.fromPort === port;
 }
 
-onUnmounted(() => {
-  window.removeEventListener('mousemove', onGraphDragMove);
-  window.removeEventListener('mouseup', onGraphDragEnd);
-});
-
 function onGraphEdgeClick(edge: GraphEdge) {
   selectedTransitionKey.value = selectedTransitionKey.value === edge.key ? null : edge.key;
 }
@@ -466,28 +492,87 @@ const isDirty = computed(() => {
   return JSON.stringify(norm(transitions.value)) !== JSON.stringify(norm(props.type.transitions));
 });
 
+function buildPayload() {
+  return {
+    name: name.value.trim(),
+    color: color.value,
+    initialStatusId: initialStatusId.value,
+    requiredOnCreate: requiredOnCreate.value,
+    allowedChildTypeIds: allowedChildTypeIds.value,
+    transitions: transitions.value,
+  };
+}
+
 async function save() {
-  if (!editable.value || !name.value.trim()) return;
+  if (!editable.value || !name.value.trim() || !isDirty.value) return;
+  if (saving.value) {
+    saveQueued = true;
+    return;
+  }
+  if (autoSaveTimer !== null) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
   saving.value = true;
+  savedIndicator.value = false;
   try {
     const result = await mutate(
       `/api/ui/projects/${props.project.id}/types/${props.type.id}`,
       'PATCH',
-      {
-        name: name.value.trim(),
-        color: color.value,
-        initialStatusId: initialStatusId.value,
-        requiredOnCreate: requiredOnCreate.value,
-        allowedChildTypeIds: allowedChildTypeIds.value,
-        transitions: transitions.value,
-      },
-      en.value ? 'Issue type saved' : 'Настройки типа задачи сохранены'
+      buildPayload()
     );
-    if (result.ok) emit('saved');
+    if (result.ok) {
+      savedIndicator.value = true;
+      emit('saved');
+    }
   } finally {
     saving.value = false;
+    if (saveQueued) {
+      saveQueued = false;
+      if (isDirty.value && name.value.trim()) void save();
+    }
   }
 }
+
+function scheduleAutoSave() {
+  if (syncing || !editable.value || !name.value.trim() || !isDirty.value) return;
+  savedIndicator.value = false;
+  if (autoSaveTimer !== null) window.clearTimeout(autoSaveTimer);
+  autoSaveTimer = window.setTimeout(() => {
+    autoSaveTimer = null;
+    void save();
+  }, 400);
+}
+
+watch(
+  [name, color, initialStatusId, requiredOnCreate, allowedChildTypeIds, transitions],
+  scheduleAutoSave,
+  { deep: true }
+);
+
+const unregisterTypeFlusher = registerActiveFieldFlusher(({ keepalive }) => {
+  if (!editable.value || !isDirty.value || !name.value.trim()) return;
+  if (autoSaveTimer !== null) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+  const url = `/api/ui/projects/${props.project.id}/types/${props.type.id}`;
+  if (keepalive) {
+    sendKeepaliveJson(url, 'PATCH', buildPayload());
+    return;
+  }
+  return save();
+});
+
+onUnmounted(() => {
+  if (autoSaveTimer !== null) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+  unregisterTypeFlusher();
+  window.removeEventListener('mousemove', onGraphDragMove);
+  window.removeEventListener('mouseup', onGraphDragEnd);
+});
 </script>
 
 <template>
@@ -762,14 +847,17 @@ async function save() {
     </div>
 
     <div v-if="editable" class="wf-save-bar">
-      <button type="submit" class="btn btn-primary btn-sm" :disabled="saving || !name.trim()">
-        {{ saving ? (en ? 'Saving...' : 'Сохранение...') : (en ? 'Save changes' : 'Сохранить изменения') }}
-      </button>
-      <button v-if="isDirty" type="button" class="btn btn-sm" @click="syncFromProp">
-        {{ en ? 'Reset' : 'Сбросить' }}
-      </button>
-      <span v-if="isDirty" class="badge badge-warning">
-        {{ en ? 'Unsaved changes' : 'Есть несохранённые изменения' }}
+      <span v-if="saving" class="badge">
+        {{ en ? 'Saving...' : 'Сохранение...' }}
+      </span>
+      <span v-else-if="savedIndicator && !isDirty" class="badge">
+        {{ en ? 'Saved automatically' : 'Сохранено автоматически' }}
+      </span>
+      <span v-else-if="isDirty && !name.trim()" class="badge badge-warning">
+        {{ en ? 'Type name is required' : 'Укажите название типа' }}
+      </span>
+      <span v-else class="muted-line" style="font-size:12px">
+        {{ en ? 'Changes are saved automatically' : 'Изменения сохраняются автоматически' }}
       </span>
     </div>
   </form>

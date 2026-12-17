@@ -8,7 +8,7 @@ plugins {
     kotlin("plugin.jpa") version "2.2.21"
 }
 
-group = "ru.ravel.ultracker"
+group = "ru.ravel.ultasker"
 version = "0.1.0"
 
 java {

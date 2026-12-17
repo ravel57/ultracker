@@ -3,15 +3,15 @@ services:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-ultracker}
-      POSTGRES_USER: ${POSTGRES_USER:-ultracker}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ultracker}
+      POSTGRES_DB: ${POSTGRES_DB:-ultasker}
+      POSTGRES_USER: ${POSTGRES_USER:-ultasker}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ultasker}
     ports:
       - "${POSTGRES_BIND_ADDRESS:-0.0.0.0}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - ./pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ultracker} -d ${POSTGRES_DB:-ultracker}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ultasker} -d ${POSTGRES_DB:-ultasker}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -42,26 +42,26 @@ services:
       dockerfile: backend/Dockerfile
     restart: unless-stopped
     environment:
-      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ultracker}}
-      DB_USER: ${DB_USER:-${POSTGRES_USER:-ultracker}}
-      DB_PASSWORD: ${DB_PASSWORD:-${POSTGRES_PASSWORD:-ultracker}}
-      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/ultracker/protocol/openid-connect/certs}
-      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://localhost:${KEYCLOAK_PORT:-8180}/realms/ultracker}
-      ULTRACKER_WEB_OIDC_REDIRECT_URI: ${ULTRACKER_WEB_OIDC_REDIRECT_URI:-}
-      ULTRACKER_WEB_OIDC_CLIENT_ID: ${ULTRACKER_WEB_OIDC_CLIENT_ID:-ultracker-web}
-      ULTRACKER_WEB_OIDC_TOKEN_URI: ${ULTRACKER_WEB_OIDC_TOKEN_URI:-http://keycloak:8080/realms/ultracker/protocol/openid-connect/token}
-      ULTRACKER_WEB_OIDC_SUBJECT_BINDINGS: ${ULTRACKER_WEB_OIDC_SUBJECT_BINDINGS:-}
-      OIDC_AUDIENCES: ${OIDC_AUDIENCES:-ultracker-api,account}
-      ULTRACKER_MCP_PUBLIC_URL: ${ULTRACKER_MCP_PUBLIC_URL:-}
-      ULTRACKER_MCP_AUDIENCE: ${ULTRACKER_MCP_AUDIENCE:-${ULTRACKER_MCP_PUBLIC_URL:-https://mcp.ultracker.local/streamable-http}}
-      ULTRACKER_MCP_OIDC_ISSUER: ${ULTRACKER_MCP_OIDC_ISSUER:-}
-      ULTRACKER_MCP_OIDC_CLIENT_ID: ${ULTRACKER_MCP_OIDC_CLIENT_ID:-ultracker-mcp}
-      ULTRACKER_MCP_OIDC_SUBJECT_BINDINGS: ${ULTRACKER_MCP_OIDC_SUBJECT_BINDINGS:-}
-      ULTRACKER_MCP_SESSION_TTL: ${ULTRACKER_MCP_SESSION_TTL:-PT30M}
-      ULTRACKER_JWT_SECRET: ${ULTRACKER_JWT_SECRET:-ultracker-local-dev-jwt-signing-secret-change-in-prod-2026}
+      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ultasker}}
+      DB_USER: ${DB_USER:-${POSTGRES_USER:-ultasker}}
+      DB_PASSWORD: ${DB_PASSWORD:-${POSTGRES_PASSWORD:-ultasker}}
+      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/ultasker/protocol/openid-connect/certs}
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://localhost:${KEYCLOAK_PORT:-8180}/realms/ultasker}
+      ULTASKER_WEB_OIDC_REDIRECT_URI: ${ULTASKER_WEB_OIDC_REDIRECT_URI:-${ULTRACKER_WEB_OIDC_REDIRECT_URI:-}}
+      ULTASKER_WEB_OIDC_CLIENT_ID: ${ULTASKER_WEB_OIDC_CLIENT_ID:-${ULTRACKER_WEB_OIDC_CLIENT_ID:-ultasker-web}}
+      ULTASKER_WEB_OIDC_TOKEN_URI: ${ULTASKER_WEB_OIDC_TOKEN_URI:-${ULTRACKER_WEB_OIDC_TOKEN_URI:-http://keycloak:8080/realms/ultasker/protocol/openid-connect/token}}
+      ULTASKER_WEB_OIDC_SUBJECT_BINDINGS: ${ULTASKER_WEB_OIDC_SUBJECT_BINDINGS:-${ULTRACKER_WEB_OIDC_SUBJECT_BINDINGS:-}}
+      OIDC_AUDIENCES: ${OIDC_AUDIENCES:-ultasker-api,account}
+      ULTASKER_MCP_PUBLIC_URL: ${ULTASKER_MCP_PUBLIC_URL:-${ULTRACKER_MCP_PUBLIC_URL:-}}
+      ULTASKER_MCP_AUDIENCE: ${ULTASKER_MCP_AUDIENCE:-${ULTRACKER_MCP_AUDIENCE:-${ULTASKER_MCP_PUBLIC_URL:-${ULTRACKER_MCP_PUBLIC_URL:-https://mcp.ultasker.local/streamable-http}}}}
+      ULTASKER_MCP_OIDC_ISSUER: ${ULTASKER_MCP_OIDC_ISSUER:-${ULTRACKER_MCP_OIDC_ISSUER:-}}
+      ULTASKER_MCP_OIDC_CLIENT_ID: ${ULTASKER_MCP_OIDC_CLIENT_ID:-${ULTRACKER_MCP_OIDC_CLIENT_ID:-ultasker-mcp}}
+      ULTASKER_MCP_OIDC_SUBJECT_BINDINGS: ${ULTASKER_MCP_OIDC_SUBJECT_BINDINGS:-${ULTRACKER_MCP_OIDC_SUBJECT_BINDINGS:-}}
+      ULTASKER_MCP_SESSION_TTL: ${ULTASKER_MCP_SESSION_TTL:-${ULTRACKER_MCP_SESSION_TTL:-PT30M}}
+      ULTASKER_JWT_SECRET: ${ULTASKER_JWT_SECRET:-${ULTRACKER_JWT_SECRET:-ultasker-local-dev-jwt-signing-secret-change-in-prod-2026}}
       THYMELEAF_CACHE: "true"
-      ULTRACKER_CORS_ORIGINS: ${ULTRACKER_CORS_ORIGINS:-http://localhost:5173,http://localhost:8088}
-      ULTRACKER_LOG_FORMAT: ${ULTRACKER_LOG_FORMAT:-ecs}
+      ULTASKER_CORS_ORIGINS: ${ULTASKER_CORS_ORIGINS:-${ULTRACKER_CORS_ORIGINS:-http://localhost:5173,http://localhost:8088}}
+      ULTASKER_LOG_FORMAT: ${ULTASKER_LOG_FORMAT:-${ULTRACKER_LOG_FORMAT:-ecs}}
     ports:
       - "${BACKEND_BIND_ADDRESS:-0.0.0.0}:${BACKEND_PORT:-8080}:8080"
     depends_on:

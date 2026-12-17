@@ -29,6 +29,38 @@ export async function apiRequest<T = unknown>(
   };
 }
 
+export interface UploadedAttachment {
+  id: string;
+  url: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export async function uploadIssueImage(issueId: string, file: File): Promise<ApiActionResult<UploadedAttachment>> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch(`/api/ui/issues/${encodeURIComponent(issueId)}/attachments`, {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json();
+  } catch {
+    // Non-JSON response
+  }
+
+  return {
+    ok: res.ok && payload.ok !== false,
+    status: res.status,
+    data: payload.data as UploadedAttachment | undefined,
+    error: typeof payload.error === 'string' ? payload.error : !res.ok ? `Ошибка ${res.status}` : undefined,
+  };
+}
+
 export function sendKeepaliveJson(url: string, method: 'PATCH' | 'PUT' | 'POST', body: unknown) {
   try {
     void fetch(url, {

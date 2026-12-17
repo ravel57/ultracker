@@ -1,4 +1,4 @@
-# Эксплуатация ULTracker в Compose
+# Эксплуатация ULTasker в Compose
 
 ## Установка и обновление
 
@@ -6,13 +6,13 @@
 
 Проверьте docker compose ps и GET /actuator/health/readiness. На свежем экземпляре /login показывает форму первичной настройки владельца и пространства.
 
-Храните .env с правами только для оператора. POSTGRES_PASSWORD, KC_ADMIN_PASSWORD и ULTRACKER_JWT_SECRET генерируются отдельно. При смене ключа подписи перевыпустите интеграционные токены. Сохраняйте ключ для восстановления отдельно от дампа.
+Храните .env с правами только для оператора. POSTGRES_PASSWORD, KC_ADMIN_PASSWORD и ULTASKER_JWT_SECRET генерируются отдельно. При смене ключа подписи перевыпустите интеграционные токены. Сохраняйте ключ для восстановления отдельно от дампа.
 
 Перед обновлением сделайте дамп и проверьте новую версию на копии базы. Затем выполните ./scripts/start.sh, проверьте журналы Flyway, вход владельца, видимость закрытого проекта и чтение задач через API. Для отката восстановите предобновленческий дамп в отдельную базу и поднимите с ним предыдущую версию приложения.
 
 ## HTTPS и внешние сервисы
 
-Сгенерированный .env ограничивает опубликованные порты адресом 127.0.0.1. Настройте TLS на обратном прокси и направьте трафик приложения на BACKEND_PORT. Прокси должен передавать Authorization и WebSocket-запросы к /api/ui/events. Укажите точный публичный origin приложения в ULTRACKER_CORS_ORIGINS. Для MCP используйте [инструкцию по настройке](MCP.md).
+Сгенерированный .env ограничивает опубликованные порты адресом 127.0.0.1. Настройте TLS на обратном прокси и направьте трафик приложения на BACKEND_PORT. Прокси должен передавать Authorization и WebSocket-запросы к /api/ui/events. Укажите точный публичный origin приложения в ULTASKER_CORS_ORIGINS. Для MCP используйте [инструкцию по настройке](MCP.md).
 
 Встроенный Keycloak работает в режиме разработки. Для публичного HTTPS используйте отдельно настроенный Keycloak с защищённым административным доступом и постоянной базой. Укажите внешний OIDC_ISSUER_URI и доступный из контейнера OIDC_JWK_SET_URI. В локальном Compose данные Keycloak сохраняются в томе keycloak_data. Импорт realm применяется при первом запуске.
 
@@ -24,19 +24,19 @@
 
 ```bash
 umask 077
-docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > ultracker.dump
-docker compose exec -T postgres pg_restore --list < ultracker.dump > /dev/null
-docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" ultracker_restore'
-docker compose exec -T postgres sh -c 'pg_restore --exit-on-error --no-owner --no-acl -U "$POSTGRES_USER" -d ultracker_restore' < ultracker.dump
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > ultasker.dump
+docker compose exec -T postgres pg_restore --list < ultasker.dump > /dev/null
+docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" ultasker_restore'
+docker compose exec -T postgres sh -c 'pg_restore --exit-on-error --no-owner --no-acl -U "$POSTGRES_USER" -d ultasker_restore' < ultasker.dump
 ```
 
-Запустите чистый экземпляр приложения с DB_URL, указывающим на ultracker_restore, и сохранённым ключом подписи. Проверьте, что владелец видит оба проекта, а участник без доступа к закрытому проекту видит только открытый, в том числе через API. Keycloak восстанавливается отдельно. Для внешнего Keycloak используйте копию его базы. Для встроенного Keycloak остановите сервис перед копированием или восстановлением тома keycloak_data.
+Запустите чистый экземпляр приложения с DB_URL, указывающим на ultasker_restore, и сохранённым ключом подписи. Проверьте, что владелец видит оба проекта, а участник без доступа к закрытому проекту видит только открытый, в том числе через API. Keycloak восстанавливается отдельно. Для внешнего Keycloak используйте копию его базы. Для встроенного Keycloak остановите сервис перед копированием или восстановлением тома keycloak_data.
 
 ## Вход веб-интерфейса через Keycloak
 
-Зарегистрируйте точный URL /login/oauth2/code/ultracker как redirect URI публичного клиента ultracker-web. Укажите полный адрес в ULTRACKER_WEB_OIDC_REDIRECT_URI. Для запроса токенов из контейнера можно настроить ULTRACKER_WEB_OIDC_TOKEN_URI, сохранив публичный issuer для проверки токена и перенаправления браузера.
+Зарегистрируйте точный URL /login/oauth2/code/ultasker как redirect URI публичного клиента ultasker-web. Укажите полный адрес в ULTASKER_WEB_OIDC_REDIRECT_URI. Для запроса токенов из контейнера можно настроить ULTASKER_WEB_OIDC_TOKEN_URI, сохранив публичный issuer для проверки токена и перенаправления браузера.
 
-Первый владелец создаётся локально на странице первичной настройки. Чтобы связать существующую локальную учётную запись с Keycloak, добавьте соответствие проверенного sub и UUID пользователя в ULTRACKER_WEB_OIDC_SUBJECT_BINDINGS. Несколько соответствий разделяются запятыми. Членство и права берутся из ULTracker.
+Первый владелец создаётся локально на странице первичной настройки. Чтобы связать существующую локальную учётную запись с Keycloak, добавьте соответствие проверенного sub и UUID пользователя в ULTASKER_WEB_OIDC_SUBJECT_BINDINGS. Несколько соответствий разделяются запятыми. Членство и права берутся из ULTasker.
 
 ## Проверка на тестовом экземпляре
 
@@ -45,7 +45,7 @@ docker compose exec -T postgres sh -c 'pg_restore --exit-on-error --no-owner --n
 ```bash
 cd frontend
 npm ci
-ULTRACKER_E2E_URL=http://127.0.0.1:8080 ULTRACKER_E2E_BROWSER=chrome npm run test:e2e
+ULTASKER_E2E_URL=http://127.0.0.1:8080 ULTASKER_E2E_BROWSER=chrome npm run test:e2e
 ```
 
 Сценарий создаёт тестовые аккаунты и данные. Он проверяет перенос карточки между колонками, переход в её карточку, добавление заметки и закрытый проект под наблюдателем. Для нового прогона используйте свежую базу.

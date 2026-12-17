@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { ChevronDown, ChevronRight, SlidersHorizontal, X } from 'lucide-vue-next';
+import { apiRequest } from '../api';
 import ComboBox from './ComboBox.vue';
 import CustomFieldInput from './CustomFieldInput.vue';
+import type { IssueTemplate } from './ProjectIssueTemplatesSettings.vue';
 import { locale, t } from '../i18n';
 import { CARD_COLOR_PRESETS } from '../utils/slug';
 import { canEditProject, getProject, getProjectRole, mutate, store } from '../store';
@@ -26,7 +28,35 @@ const titleInputRef = ref<HTMLInputElement | null>(null);
 const formError = ref('');
 const showMoreOptions = ref(false);
 const targetProjectId = ref(props.projectId);
+const issueTemplates = ref<IssueTemplate[]>([]);
+const selectedTemplateId = ref('');
 const project = computed<Project | undefined>(() => getProject(props.canvasConvert ? targetProjectId.value : props.projectId));
+
+const templateOptions = computed(() => [
+  { value: '', label: locale.value === 'en' ? 'No template' : 'Без шаблона' },
+  ...issueTemplates.value.map((tpl) => ({ value: tpl.id, label: tpl.name })),
+]);
+
+async function loadIssueTemplates(pid: string) {
+  if (!pid) return;
+  const res = await apiRequest<IssueTemplate[]>(`/api/ui/projects/${encodeURIComponent(pid)}/issue-templates`);
+  if (res.ok && Array.isArray(res.data)) {
+    issueTemplates.value = res.data;
+  } else {
+    issueTemplates.value = [];
+  }
+}
+
+function applyTemplate(templateId: string) {
+  selectedTemplateId.value = templateId;
+  const tpl = issueTemplates.value.find((item) => item.id === templateId);
+  if (!tpl) return;
+  if (tpl.titleTemplate && !form.title.trim()) form.title = tpl.titleTemplate;
+  if (tpl.descriptionTemplate) form.description = tpl.descriptionTemplate;
+  if (tpl.typeId && allowedTypes.value.some((tp) => tp.id === tpl.typeId)) form.typeId = tpl.typeId;
+  if (tpl.priorityId && activePriorities.value.some((p) => p.id === tpl.priorityId)) form.priorityId = tpl.priorityId;
+  if (tpl.tags?.length) form.tagsRaw = tpl.tags.join(', ');
+}
 const projectOptions = computed(() => {
   const workspaceId = getProject(props.projectId)?.workspaceId;
   return (store.state?.projects || []).filter((item) => item.workspaceId === workspaceId && canEditProject(item.id))
@@ -79,6 +109,8 @@ watch(
     form.customFields = {};
     formError.value = '';
     showMoreOptions.value = false;
+    selectedTemplateId.value = '';
+    void loadIssueTemplates(project.value.id);
     // ULT-6: Immediately focus Title input when opening modal
     nextTick(() => {
       titleInputRef.value?.focus();
@@ -95,6 +127,8 @@ watch(targetProjectId, () => {
   form.requesterId = store.state?.currentUser.id || '';
   form.customFields = {};
   formError.value = '';
+  selectedTemplateId.value = '';
+  if (project.value) void loadIssueTemplates(project.value.id);
 }, { flush: 'sync' });
 
 const typeOptions = computed(() =>
@@ -173,6 +207,15 @@ async function submit() {
     locale.value === 'en' ? 'Issue created' : 'Задача создана'
   );
   if (res.ok) {
+    const selectedTpl = issueTemplates.value.find((tpl) => tpl.id === selectedTemplateId.value);
+    if (res.data?.id && selectedTpl?.checklists?.length && !res.replayed) {
+      await mutate(`/api/ui/issues/${res.data.id}/checklists`, 'PUT', {
+        checklists: selectedTpl.checklists.map((cl) => ({
+          title: cl.title,
+          items: cl.items.map((text) => ({ text, done: false })),
+        })),
+      });
+    }
     emit('created', res.data?.key || '', res.data?.id || '', res.replayed === true);
     emit('close');
   } else if (res.missingFields?.length) {
@@ -201,6 +244,10 @@ async function submit() {
         <div v-if="canvasConvert" class="field-group">
           <label class="field-label">{{ locale === 'en' ? 'Project' : 'Проект' }}</label>
           <ComboBox v-model="targetProjectId" :options="projectOptions" size="sm" />
+        </div>
+        <div v-if="issueTemplates.length" class="field-group">
+          <label class="field-label">{{ locale === 'en' ? 'Issue template' : 'Шаблон карточки' }}</label>
+          <ComboBox :model-value="selectedTemplateId" :options="templateOptions" size="sm" @change="applyTemplate" />
         </div>
         <div class="field-group">
           <label class="field-label">{{ t('modal.issueTitle') }} <span class="field-required">*</span></label>

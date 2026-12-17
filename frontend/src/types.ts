@@ -86,6 +86,11 @@ export interface ProjectTemplate {
   id: string;
   name: string;
   description: string;
+  statuses: StatusDef[];
+  priorities: PriorityDef[];
+  issueTypes: IssueTypeDef[];
+  customFields: CustomFieldDef[];
+  linkTypes: LinkTypeDef[];
 }
 
 export interface Workspace {
